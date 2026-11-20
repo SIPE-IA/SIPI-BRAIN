@@ -12,6 +12,7 @@ const showForm = ref(false)
 const name = ref('')
 const agentId = ref('')
 const error = ref('')
+const wikiError = ref('')
 const confirmed = ref(false)
 const agents = ref<AgentOnboardingItem[]>([])
 const registerOpen = ref(false)
@@ -79,6 +80,7 @@ async function create() {
   if (saving.value || loading.value || !catalog || !name.value.trim() || !agentId.value) return
   saving.value = true
   error.value = ''
+  wikiError.value = ''
   confirmed.value = false
   try {
     const wiki = await api.createWiki({ name: name.value.trim(), agent_id: agentId.value })
@@ -92,7 +94,7 @@ async function create() {
     agentId.value = ''
     await load()
   } catch (cause) {
-    error.value = errorMessage(cause)
+    wikiError.value = errorMessage(cause)
   } finally {
     saving.value = false
   }
@@ -103,42 +105,92 @@ onMounted(() => load())
 
 <template>
   <section id="wiki-admin-create" aria-labelledby="wiki-admin-create-title">
-    <h2 id="wiki-admin-create-title">Manage wikis</h2>
-    <p v-if="loading" role="status">Loading wikis…</p>
-    <p v-if="confirmed" role="status">Wiki created.</p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <button v-if="error && (!index || confirmed || registered)" :disabled="loading || saving || registering" @click="load(registered && !confirmed)">Retry list</button>
-    <button type="button" aria-controls="agent-register-form" :aria-expanded="registerOpen" :disabled="registering || loadingAgents" @click="openRegistration">Register agent</button>
-    <p v-if="registered" role="status">Agent registered.</p>
-    <p v-if="registrationError" role="alert" class="error">{{ registrationError }}</p>
-    <template v-if="registerOpen">
-      <form id="agent-register-form" @submit.prevent="register">
-        <label>Agent ID <input v-model="registrationId" name="agent-id" required :disabled="registering"></label>
-        <label>Agent name <input v-model="registrationName" name="agent-name" required :disabled="registering"></label>
-        <button type="submit" :disabled="registering || loadingAgents || !registrationId.trim() || !registrationName.trim()">Save agent</button>
-      </form>
-      <ul v-if="agents.length" class="wiki-list">
-        <li v-for="agent in agents" :key="agent.id">{{ agent.name }} <small>{{ agent.id }}</small></li>
-      </ul>
-    </template>
-    <button type="button" aria-controls="agent-connections" :aria-expanded="connectionsOpen" @click="connectionsOpen = !connectionsOpen">Configure connections</button>
-    <AgentConnectionForm v-if="connectionsOpen" :api="api" />
-    <template v-if="index">
-      <button type="button" aria-controls="wiki-create-form" :aria-expanded="showForm" :disabled="loading || saving || !index.eligible_agents.length" @click="showForm = !showForm">Create wiki</button>
-      <p v-if="!index.eligible_agents.length" role="status">No eligible agents.</p>
-      <form v-if="showForm" id="wiki-create-form" @submit.prevent="create">
-        <label>Wiki name <input v-model="name" name="wiki-name" required :disabled="saving"></label>
-        <label>Agent
-          <select v-model="agentId" name="wiki-agent" required :disabled="saving">
-            <option value="">Select an agent</option>
-            <option v-for="agent in index.eligible_agents" :key="agent.id" :value="agent.id">{{ agent.name }}</option>
-          </select>
-        </label>
-        <button type="submit" :disabled="loading || saving || !name.trim() || !agentId">Save wiki</button>
-      </form>
-      <ul v-if="index.items.length" class="wiki-list">
-        <li v-for="wiki in index.items" :key="wiki.id">{{ wiki.name }} <small>{{ wiki.agent.name }}</small></li>
-      </ul>
-    </template>
+    <h2 id="wiki-admin-create-title" class="view-title">Manage wikis</h2>
+    <div class="admin-actions">
+      <button type="button" class="primary" aria-controls="wiki-create-form" :aria-expanded="showForm"
+        :disabled="loading || saving || !index?.eligible_agents.length" @click="showForm = !showForm">Create wiki</button>
+      <button type="button" aria-controls="agent-register-form" :aria-expanded="registerOpen"
+        :disabled="registering || loadingAgents" @click="openRegistration">Register agent</button>
+      <button type="button" aria-controls="agent-connections" :aria-expanded="connectionsOpen"
+        @click="connectionsOpen = !connectionsOpen">Configure connections</button>
+    </div>
+    <div class="feedback">
+      <p role="status"><span v-if="loading">Loading wikis…</span></p>
+      <p role="status"><span v-if="confirmed" class="notice success">Wiki created.</span></p>
+      <p role="alert"><span v-if="error" class="error">{{ error }}</span></p>
+      <p role="alert"><span v-if="wikiError && !showForm" class="error">{{ wikiError }}</span></p>
+      <p role="status"><span v-if="registered && !registerOpen" class="notice success">Agent registered.</span></p>
+    </div>
+    <button v-if="error && (!index || confirmed || registered)" :disabled="loading || saving || registering"
+      @click="load(registered && !confirmed)">Retry list</button>
+    <p v-if="index && !index.eligible_agents.length" role="status">No eligible agents.</p>
+    <div class="admin-body">
+      <div v-if="showForm || registerOpen || connectionsOpen" class="admin-forms">
+        <form v-if="showForm" id="wiki-create-form" class="task-panel" aria-labelledby="wiki-create-title" @submit.prevent="create">
+          <h3 id="wiki-create-title" class="task-title">Create wiki</h3>
+          <label>Wiki name <input v-model="name" name="wiki-name" required :disabled="saving"></label>
+          <label>Agent
+            <select v-model="agentId" name="wiki-agent" required :disabled="saving">
+              <option value="">Select an agent</option>
+              <option v-for="agent in index?.eligible_agents" :key="agent.id" :value="agent.id">{{ agent.name }}</option>
+            </select>
+          </label>
+          <button type="submit" :disabled="loading || saving || !name.trim() || !agentId">Save wiki</button>
+          <div class="feedback">
+            <p role="status"><span v-if="saving && !confirmed" class="notice">Saving wiki…</span></p>
+            <p role="alert"><span v-if="wikiError" class="error">{{ wikiError }}</span></p>
+          </div>
+        </form>
+        <div v-if="registerOpen">
+          <form id="agent-register-form" class="task-panel" aria-labelledby="agent-register-title" @submit.prevent="register">
+            <h3 id="agent-register-title" class="task-title">Register agent</h3>
+            <label>Agent ID <input v-model="registrationId" name="agent-id" required :disabled="registering"></label>
+            <label>Agent name <input v-model="registrationName" name="agent-name" required :disabled="registering"></label>
+            <button type="submit" :disabled="registering || loadingAgents || !registrationId.trim() || !registrationName.trim()">Save agent</button>
+            <div class="feedback">
+              <p role="status">
+                <span v-if="registered" class="notice success">Agent registered.</span>
+                <span v-else-if="registering" class="notice">Saving agent…</span>
+                <span v-else-if="loadingAgents" class="notice">Loading agents…</span>
+              </p>
+              <p role="alert"><span v-if="registrationError" class="error">{{ registrationError }}</span></p>
+            </div>
+          </form>
+          <ul v-if="agents.length" class="wiki-list">
+            <li v-for="agent in agents" :key="agent.id">{{ agent.name }} <small>{{ agent.id }}</small></li>
+          </ul>
+        </div>
+        <AgentConnectionForm v-if="connectionsOpen" :api="api" />
+      </div>
+      <div v-if="index" class="admin-inventory">
+        <ul v-if="index.items.length" class="wiki-list inventory-list" aria-label="Wiki inventory">
+          <li v-for="wiki in index.items" :key="wiki.id">
+            <strong>{{ wiki.name }}</strong> <small>{{ wiki.agent.name }}</small>
+          </li>
+        </ul>
+        <p v-else-if="!loading && !error" class="notice" role="status">No wikis yet.</p>
+      </div>
+    </div>
   </section>
 </template>
+
+<style scoped>
+.admin-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.admin-body, .admin-forms { display: grid; gap: 16px; min-width: 0; }
+.admin-forms { max-width: 560px; width: 100%; }
+.task-panel { border: 1px solid var(--divider); border-radius: var(--panel-radius); padding: 16px; }
+.inventory-list { margin: 0; gap: 8px; }
+.inventory-list li {
+  display: grid; align-content: center; gap: 0; min-height: 60px;
+  padding: 4px 16px; overflow-wrap: anywhere;
+}
+@media (min-width: 860px) {
+  .admin-body:has(.admin-forms):has(.admin-inventory) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .admin-body:has(.admin-forms) .admin-inventory { grid-area: 1 / 1; }
+  .admin-forms { grid-area: 1 / 2; }
+  .admin-body:not(:has(.admin-inventory)) .admin-forms { grid-area: auto; }
+}
+</style>

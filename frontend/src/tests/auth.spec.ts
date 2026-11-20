@@ -82,6 +82,29 @@ test('sign-in and sign-out update visible state and clear the password', async (
   wrapper.unmount()
 })
 
+test('a programmer can open the assigned wiki without administrative navigation', async () => {
+  const wiki = { id: 'assigned-wiki', agent_id: 'assigned-agent', name: 'Long assigned wiki name' }
+  fetchMock.mockImplementation(async path => {
+    if (path === '/api/session') return jsonResponse(authenticated)
+    if (path === '/api/wikis') return jsonResponse({ items: [wiki] })
+    if (String(path).startsWith('/api/wikis/assigned-wiki/records?')) return jsonResponse({ items: [] })
+    throw new Error('Unexpected request')
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+  const nav = wrapper.get('nav[aria-label="Workspace"]')
+  expect(nav.findAll('button').map(button => button.text())).toEqual(['My wikis'])
+  const list = wrapper.get('section[aria-labelledby="wiki-heading"] ul')
+  expect(list.findAll('button').map(button => button.text())).toEqual([wiki.name])
+  await list.get('button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('.wiki-workspace h2').text()).toBe(wiki.name)
+  expect(fetchMock.mock.calls.map(([path]) => String(path))).toEqual([
+    '/api/session', '/api/wikis', '/api/wikis/assigned-wiki/records?offset=0&limit=50',
+  ])
+  wrapper.unmount()
+})
+
 test('administrator manages assignments without loading unassigned wiki content', async () => {
   const admin = { user: { id: 'admin', username: 'admin', role: 'admin' }, csrf_token: 'admin-token' }
   const metadata = {

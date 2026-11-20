@@ -1,0 +1,103 @@
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("../assets/fonts/IBMPlexSans-Regular-Latin1.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("../assets/fonts/IBMPlexSans-Medium-Latin1.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("../assets/fonts/IBMPlexSans-SemiBold-Latin1.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+
+:root {
+  --canvas: #f5f7fc;
+  --surface: #fff;
+  --ink: #142344;
+  --muted: #51617c;
+  --accent: #264ddb;
+  --accent-hover: #1d3cb4;
+  --selected: #e8eeff;
+  --divider: #d9e1ef;
+  --input-border: #7d8aa5;
+  --success-bg: #e6f6ee;
+  --success-ink: #145a39;
+  --warning-bg: #fff3d8;
+  --warning-ink: #754000;
+  --error-bg: #fdecef;
+  --error-ink: #9a2540;
+  --disabled-bg: #e8edf6;
+  --control-radius: 8px;
+  --panel-radius: 12px;
+  font: 400 16px / 24px "IBM Plex Sans", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: var(--accent); }
+h2 { margin-top: 0; }
+h1, h2, h3, h4, h5, h6, strong { font-weight: 600; }
+.view-title { margin: 0 0 8px; font-size: 28px; line-height: 36px; }
+.task-title { margin: 0; font-size: 20px; line-height: 28px; }
+section { background: var(--surface); border: 1px solid var(--divider); border-radius: var(--panel-radius); padding: 24px; margin-bottom: 16px; }
+form { display: grid; gap: 16px; }
+label { display: grid; gap: 4px; font-weight: 600; min-width: 0; }
+input, select, textarea, button { font: inherit; min-height: 44px; min-width: 44px; max-width: 100%; }
+input, select, textarea {
+  width: 100%; border: 1px solid var(--input-border); padding: 8px 12px;
+  border-radius: var(--control-radius); background: var(--surface); color: var(--ink);
+}
+button {
+  cursor: pointer; border: 1px solid var(--accent); color: var(--accent); background: var(--surface);
+  padding: 8px 12px; border-radius: var(--control-radius); font-weight: 500; overflow-wrap: anywhere;
+}
+button:hover:not(:disabled), button[aria-pressed="true"] { background: var(--selected); }
+button[type="submit"], .primary { background: var(--accent); color: var(--surface); }
+button[type="submit"]:hover:not(:disabled), .primary:hover:not(:disabled) { background: var(--accent-hover); }
+button:disabled, input:disabled, select:disabled {
+  background: var(--disabled-bg); color: var(--muted); border-color: var(--input-border); cursor: not-allowed;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+nav { display: flex; gap: .7rem; margin-bottom: 1.5rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .7rem; }
+.notice, .error, .warning { margin: 8px 0; padding: 8px 12px; border-radius: var(--control-radius); }
+.notice { background: var(--selected); }
+.success { background: var(--success-bg); color: var(--success-ink); }
+.warning { background: var(--warning-bg); color: var(--warning-ink); }
+.error { background: var(--error-bg); color: var(--error-ink); }
+.feedback p { margin: 0; }
+.feedback p > span { display: block; }
+.wiki-list { list-style: none; padding: 0; display: grid; gap: .8rem; }
+.wiki-list li { border: 1px solid var(--divider); border-radius: var(--control-radius); padding: 16px; }
+small, footer { color: var(--muted); font-size: 14px; line-height: 20px; }
+small { display: block; overflow-wrap: anywhere; }
+table { border-collapse: collapse; width: 100%; margin-top: 1rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: .6rem; border-bottom: 1px solid var(--divider); overflow-wrap: anywhere; }
+time, .event-list, #wiki-admin-activity { font-variant-numeric: tabular-nums; }
+.wiki-workspace > nav { margin-top: 1rem; }
+.field-grid, .candidate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1rem; }
+.record-list { list-style: none; padding: 0; display: grid; gap: .6rem; }
+.record-list li { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+.metadata { display: grid; grid-template-columns: minmax(130px, auto) 1fr; gap: .3rem 1rem; font-variant-numeric: tabular-nums; }
+dt { font-weight: 600; }
+dd { margin: 0; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--canvas); border-radius: var(--control-radius); padding: 1rem; font: inherit; }
+.source, .conflict { border-top: 1px solid var(--divider); margin-top: 1rem; padding-top: 1rem; }
+.candidate { padding: 1rem; background: var(--canvas); }
+.candidate h5 { font-size: 1rem; margin: 0 0 .5rem; }
+.checkbox { display: flex; align-items: center; gap: .6rem; }
+.checkbox input { width: auto; min-width: auto; min-height: auto; }
+.event-list { padding-left: 1.5rem; }
+form + form { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--divider); }
+@media (max-width: 650px) {
+  section { padding: 16px; }
+}

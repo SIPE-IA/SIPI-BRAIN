@@ -15,7 +15,7 @@ function submit() {
 
 <template>
   <section aria-labelledby="login-heading" class="login">
-    <h2 id="login-heading">Sign in</h2>
+    <h2 id="login-heading" class="view-title">Sign in</h2>
     <p>Use the account created locally by your administrator.</p>
     <form :aria-busy="busy" @submit.prevent="submit">
       <label>Username<input v-model="username" name="username" autocomplete="username" required :disabled="busy" /></label>
@@ -26,5 +26,5 @@ function submit() {
 </template>
 
 <style scoped>
-.login { max-width: 460px; margin: 1rem auto; }
+.login { max-width: 560px; margin: 16px auto; }
 </style>

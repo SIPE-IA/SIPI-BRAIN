@@ -57,6 +57,8 @@ test('uses a saved approved destination and discards a reply after configuration
   let resolveTest!: (response: Response) => void
   const firstTest = new Promise<Response>(resolve => { resolveTest = resolve })
   let status = ''
+  let finishSave!: () => void
+  const deferredSave = new Promise<void>(resolve => { finishSave = resolve })
   const fetchMock = vi.fn<typeof fetch>(async (path, init) => {
     if (path === '/api/session') return jsonResponse({ user: null, csrf_token: 'token' })
     if (path === '/api/admin/wikis') return jsonResponse({ items: [], eligible_agents: [] })
@@ -67,6 +69,7 @@ test('uses a saved approved destination and discards a reply after configuration
     if (path === '/api/admin/agents/a/connection') {
       expect(init?.method).toBe('PUT')
       expect(JSON.parse(String(init?.body))).toEqual({ destination_id: 'fixture', expected_identity: 'second' })
+      await deferredSave
       revision = 'r2'
       return jsonResponse({ destination_id: 'fixture', expected_identity: 'second', revision })
     }
@@ -90,9 +93,17 @@ test('uses a saved approved destination and discards a reply after configuration
   expect(view.get('select[name="connection-destination"]').text()).toContain('Approved local fixture')
   expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith('/test'))).toBe(false)
   await trigger('Test connection')
+  expect(view.text()).toContain('Testing connection…')
   await view.get('input[name="expected-identity"]').setValue('second')
   await view.get('#agent-connection-form').trigger('submit')
+  await view.get('#agent-connection-form').trigger('submit')
   await flushPromises()
+  expect(view.text()).toContain('Saving connection…')
+  expect(view.text()).not.toContain('Connection settings saved.')
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1)
+  finishSave()
+  await flushPromises()
+  expect(view.text()).toContain('Connection settings saved.')
   resolveTest(jsonResponse({ revision: 'r1', status: 'verified' }))
   await flushPromises()
   expect(view.text()).not.toContain('Connection verified.')
@@ -107,6 +118,26 @@ test('uses a saved approved destination and discards a reply after configuration
     await flushPromises()
     expect(view.text()).toContain(copy)
   }
+  view.unmount()
+})
+
+test('distinguishes a failed catalog request from a successfully loaded empty catalog', async () => {
+  const api = new ApiClient()
+  vi.spyOn(api, 'adminWikis').mockResolvedValue({ items: [], eligible_agents: [] })
+  vi.spyOn(api, 'adminAgents').mockResolvedValue({ items: [] })
+  vi.spyOn(api, 'connectionDestinations')
+    .mockRejectedValueOnce(new Error('Catalog unavailable'))
+    .mockResolvedValueOnce({ items: [] })
+  const view = mount(WikiAdminCreateView, { props: { api } })
+  await view.get('[aria-controls="agent-connections"]').trigger('click')
+  await flushPromises()
+  const panel = view.get('#agent-connections')
+  expect(panel.text()).not.toContain('No approved destinations.')
+  expect(panel.get('[role="alert"]').text()).not.toBe('')
+  await panel.get('button').trigger('click')
+  await flushPromises()
+  expect(panel.text()).toContain('No approved destinations.')
+  expect(panel.findAll('[role="alert"]').every(alert => !alert.text())).toBe(true)
   view.unmount()
 })
 

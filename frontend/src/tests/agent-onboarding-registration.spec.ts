@@ -36,7 +36,9 @@ test('registers the first agent, preserves duplicate errors, and refreshes eligi
   let saved = false
   let duplicate = true
   let refreshFails = true
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (path, init) => {
+  let finishSave!: () => void
+  const deferredSave = new Promise<void>(resolve => { finishSave = resolve })
+  const fetchMock = vi.fn<typeof fetch>(async (path, init) => {
     if (path === '/api/session') return jsonResponse({ user: null, csrf_token: 'token' })
     if (path === '/api/admin/wikis') {
       if (saved && refreshFails) return jsonResponse({}, 500)
@@ -45,12 +47,14 @@ test('registers the first agent, preserves duplicate errors, and refreshes eligi
     if (path === '/api/admin/agents' && init?.method === 'POST') {
       expect(JSON.parse(String(init.body))).toEqual({ id: 'first', name: 'First agent' })
       if (duplicate) return jsonResponse({ code: 'agent_already_exists' }, 409)
+      await deferredSave
       saved = true
       return jsonResponse(agent, 201)
     }
     if (path === '/api/admin/agents') return jsonResponse({ items: saved ? [agent] : [] })
     throw new Error('Unexpected request')
-  }))
+  })
+  vi.stubGlobal('fetch', fetchMock)
   const view = mount(WikiAdminCreateView, { props: { api: new ApiClient() } })
   await flushPromises()
   await view.get('button[aria-controls="agent-register-form"]').trigger('click')
@@ -63,6 +67,13 @@ test('registers the first agent, preserves duplicate errors, and refreshes eligi
 
   duplicate = false
   await view.get('#agent-register-form').trigger('submit')
+  await view.get('#agent-register-form').trigger('submit')
+  await flushPromises()
+  expect(view.text()).toContain('Saving agent…')
+  expect(view.text()).not.toContain('Agent registered.')
+  const saveCount = () => fetchMock.mock.calls.filter(([path, init]) => path === '/api/admin/agents' && init?.method === 'POST').length
+  expect(saveCount()).toBe(2)
+  finishSave()
   await flushPromises()
   expect(view.text()).toContain('Agent registered.')
   expect(view.text()).toContain('could not refresh')
@@ -71,6 +82,7 @@ test('registers the first agent, preserves duplicate errors, and refreshes eligi
   expect(retry).toBeDefined()
   await retry!.trigger('click')
   await flushPromises()
+  expect(saveCount()).toBe(2)
   await view.get('button[aria-controls="wiki-create-form"]').trigger('click')
   expect(view.get('select[name="wiki-agent"] option[value="first"]').text()).toBe('First agent')
   view.unmount()

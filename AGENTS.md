@@ -22,6 +22,8 @@ specs/001-sipibrain-collective-memory/tasks.md; no presentar tareas pendientes c
 - Aislar wikis por agente; compartir solo mediante mediación autorizada.
 - No guardar secretos en código, memoria, prompts ni registros.
 - Verificar cambios con pruebas y declarar comprobaciones pendientes.
+- [004] Mantener la tipografía IBM Plex Sans y su licencia como recursos locales; centralizar la base visual común en `frontend/src/styles/office-executive.css`.
+- [004] En formularios, distinguir una lectura vacía confirmada de un fallo, y no repetir un guardado confirmado al reintentar un refresco.
 - Commits convencionales, sin atribución a IA; Makefiles con targets canónicos y alias universales.
 
 ## Cierre de una feature
