@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use sipibrain::{api, auth, config, db};
+use sipibrain::{api, auth, config, db, pilot};
 use std::{
     io::{self, Write},
     net::SocketAddr,
@@ -19,6 +19,11 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Seed fictitious pilot knowledge only; never creates usable user credentials.
+    SeedPilot {
+        #[arg(long, required = true)]
+        synthetic: bool,
+    },
     /// Initialize the local SQLite schema.
     InitDb,
     /// Interactively create the first administrator (only once).
@@ -47,6 +52,9 @@ async fn main() -> ExitCode {
     }
 }
 async fn run(cli: Cli) -> Result<(), String> {
+    if matches!(cli.command, Command::SeedPilot { synthetic: false }) {
+        return Err("Synthetic seeding requires --synthetic.".into());
+    }
     if let Command::Serve {
         bind,
         ref static_dir,
@@ -64,6 +72,19 @@ async fn run(cli: Cli) -> Result<(), String> {
         .map_err(|_| "Database initialization failed.")?;
     match cli.command {
         Command::InitDb => println!("Database initialized."),
+        Command::SeedPilot { .. } => {
+            pilot::seed(&pool).await.map_err(
+                |_| "Synthetic seed failed; existing contributions were not overwritten.",
+            )?;
+            println!("Synthetic pilot ready. User assignments remain administrator-managed.");
+            println!(
+                "Wikis: {} (SIPI Insight), {} (SIPI Estimador)",
+                pilot::INSIGHT,
+                pilot::ESTIMADOR
+            );
+            println!("Projects: {} (Alfa), {} (Beta)", pilot::ALFA, pilot::BETA);
+            println!("Clients: pilot-client-alfa, pilot-client-beta");
+        }
         Command::BootstrapAdmin | Command::CreateUser { .. } => {
             let admin = matches!(cli.command, Command::BootstrapAdmin);
             let username = match cli.command {
@@ -98,7 +119,23 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .local_addr()
                 .map_err(|_| "Cannot resolve listener address.")?;
             let origin = config::origin(bound)?;
+            #[cfg(not(feature = "local-connection-fixture"))]
             let app = api::application(pool.clone(), &origin, &static_dir).await?;
+            #[cfg(feature = "local-connection-fixture")]
+            let app = {
+                let catalog = if let Some(path) = std::env::var_os("SIPIBRAIN_LOCAL_FIXTURE_CATALOG") {
+                    let path = std::path::PathBuf::from(path);
+                    if bound.ip() != std::net::Ipv4Addr::LOCALHOST || !path.is_absolute()
+                        || path.to_string_lossy().starts_with(r"\\")
+                    {
+                        return Err("Local test catalog requires a local absolute path and a 127.0.0.1 listener.".into());
+                    }
+                    sipibrain::agent_connection::Catalog::fixture(path)
+                } else {
+                    sipibrain::agent_connection::Catalog::default()
+                };
+                api::application_with_catalog(pool.clone(), &origin, &static_dir, catalog).await?
+            };
             eprintln!("Synthetic data only. Local server: {origin}");
             axum::serve(listener, app)
                 .with_graceful_shutdown(async {
