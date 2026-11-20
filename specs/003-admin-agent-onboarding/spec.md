@@ -64,6 +64,7 @@ Como administrador, quiero seleccionar un destino ya aprobado para un agente reg
 3. **Dado** un destino no aprobado para el entorno, **cuando** el administrador configura la conexión, **entonces** el destino no aparece en el selector. Si se intenta guardar o probar de todos modos, el sistema rechaza la operación sin contactar ese destino.
 4. **Dada** una prueba fallida, **cuando** el administrador vuelve al panel, **entonces** el agente y su wiki, si existe, se conservan y la prueba no ha cambiado ningún permiso.
 5. **Dado** un agente SIPI real con contrato compatible, destino autorizado y un método aprobado para verificar su identidad, **cuando** el administrador ejecuta **Test connection** desde el panel, **entonces** el panel confirma la identidad esperada sin acceder a contenido de wikis ni conceder permisos.
+6. **Dado** un destino aprobado de SIPI Insight con una conexión ya guardada, **cuando** la persona responsable del entorno cambia su puerto a otro autorizado, se activa la nueva versión del catálogo y el administrador actualiza **Configure connections**, **entonces** el selector muestra el nuevo puerto para el mismo destino, conserva la identidad esperada y no presenta la prueba del puerto anterior como vigente. Una nueva prueba explícita solo contacta el puerto actualizado.
 
 ### Edge Cases
 
@@ -83,12 +84,14 @@ Como administrador, quiero seleccionar un destino ya aprobado para un agente reg
 - **FR-005**: La prueba DEBE iniciarse explícitamente desde el panel y contactar únicamente destinos que sigan aprobados para el entorno en el momento de la prueba. La revocación se hace efectiva cuando el backend activa la nueva versión del catálogo del entorno, sin reiniciar; editar o publicar el cambio no equivale a activarlo. Si la aprobación ya no está vigente antes de que comience el contacto, la prueba se DEBE rechazar sin contactar el destino, aunque la solicitud ya estuviera en cola. Si el contacto ya comenzó y la revocación se hace efectiva antes de confirmar el resultado, la prueba NO DEBE devolver una verificación exitosa. NO DEBE descubrir servicios automáticamente ni seguir redirecciones a destinos no autorizados.
 - **FR-006**: La prueba DEBE finalizar dentro de un plazo acotado y mostrar si la conexión fue verificada, si el servicio no respondió, si no se pudo verificar la identidad o si la configuración no se puede probar. Solo se DEBE confirmar el éxito si responde la identidad esperada del agente para la configuración probada. La primera entrega DEBE admitir y demostrar esta prueba con al menos un agente SIPI real.
 - **FR-007**: La prueba NO DEBE consultar, publicar ni intercambiar contenido de wikis, modificar asignaciones ni cambiar el agente o su wiki ante un fallo. Los resultados y registros NO DEBEN exponer secretos.
+- **FR-008**: La persona responsable autorizada del entorno DEBE poder actualizar el puerto de SIPI Insight en el catálogo de destinos aprobados, fuera del panel. Solo se DEBE mostrar y usar el nuevo puerto cuando el destino con ese puerto esté aprobado y la nueva versión del catálogo esté activa. Al actualizar la lista, **Approved destination** DEBE identificar el destino y mostrar el puerto vigente. Un cambio de puerto conserva la referencia al destino y la identidad esperada guardada, pero invalida cualquier verificación previa. Si la versión cambia durante una prueba, se aplican las garantías de FR-005 al puerto anterior: no iniciar contacto una vez sustituido y no confirmar éxito con una respuesta pendiente de la versión anterior. El panel NO DEBE permitir editar el puerto ni aprobar destinos.
 
 ### Key Entities
 
 - **Agente**: Identidad única con nombre visible y estado; titular de como máximo una wiki.
 - **Wiki**: Espacio de conocimiento asociado a un agente. El acceso de usuarios sigue administrándose por asignaciones.
 - **Configuración de conexión**: Destino seleccionado entre los ya aprobados para el entorno e identidad esperada para un agente.
+- **Destino aprobado**: Entrada del catálogo del entorno que identifica el destino, su puerto vigente y su aprobación. El puerto no forma parte de la identidad esperada.
 - **Resultado de prueba**: Resultado de verificar una configuración concreta; no concede acceso ni demuestra intercambio de conocimiento.
 
 ## Success Criteria *(mandatory)*
@@ -100,6 +103,7 @@ Como administrador, quiero seleccionar un destino ya aprobado para un agente reg
 - **SC-003**: En una prueba controlada de cuatro casos —identidad correcta, servicio sin respuesta, identidad incorrecta y destino sin aprobación vigente— solo el primero muestra éxito; el cuarto realiza cero contactos. Ningún caso lee o transfiere conocimiento ni modifica asignaciones.
 
 - **SC-004**: Antes de cerrar la primera entrega, un administrador obtiene desde el panel al menos una verificación exitosa con un agente SIPI real autorizado. Un servicio controlado o una respuesta sin identidad comprobada no satisfacen este criterio.
+- **SC-005**: Con un destino de SIPI Insight y dos puertos controlados, activar una versión aprobada que cambie del primer puerto al segundo. Tras actualizar la lista, el panel muestra el segundo puerto, conserva la identidad esperada y no muestra como vigente la verificación previa. Una prueba nueva produce cero contactos al puerto anterior y solo confirma éxito si el nuevo devuelve la identidad esperada. Una edición no aprobada no aparece en el selector ni recibe contactos. Esta prueba controlada no sustituye SC-004.
 
 ## Assumptions
 

@@ -159,6 +159,7 @@ export interface ConnectionSummary {
 export interface ConnectionDestination {
   id: string
   label: string
+  port: number
 }
 
 export interface ConnectionResult {

@@ -1,6 +1,6 @@
 # Quickstart: validación de la especificación 003
 
-**Estado:** alcance local implementado y verificado con datos sintéticos. La aceptación con agente SIPI real (SC-004) y el cierre constitucional (T025) siguen pendientes. Usar la cadena Rust fijada en `backend/rust-toolchain.toml`, Node compatible con `frontend/package.json` y una base temporal. No sembrar agentes para el escenario de instalación vacía.
+**Estado:** la línea base local se implementó y verificó con datos sintéticos. El cambio de puerto (SC-005) se implementó y verificó con dos puertos sintéticos; la aceptación con agente SIPI real (SC-004) y el cierre constitucional (T025) siguen pendientes. Usar la cadena Rust fijada en `backend/rust-toolchain.toml`, Node compatible con `frontend/package.json` y una base temporal. No sembrar agentes para el escenario de instalación vacía.
 
 ## Validación local tras implementar
 
@@ -86,6 +86,32 @@ Estas comprobaciones se ejecutan en las suites indicadas arriba; no son pasos de
 - Navegador Chromium con SQLite temporal: alta desde cero, creación de wiki, configuración persistida tras reinicio y resultado anterior no restaurado. Identidad correcta, distinta y plazo agotado mostraron resultados distintos. La revocación se activó sin reiniciar, conservó la configuración, devolvió `not_testable` en la API y produjo cero contactos adicionales.
 - El doble permaneció deshabilitado en los cuatro arranques negativos de T024, con cero contactos. No se contactaron servicios SIPI reales.
 
+## Cambio controlado de puerto (SC-005)
+
+**Ejecutar después de implementar la ampliación.** Usar dos escuchas sintéticas en loopback, con contadores de contactos separados, y la misma clave de SIPI Insight en un catálogo temporal. El doble no autoriza destinos reales.
+
+1. Activar el puerto A, guardar la identidad esperada y verificar desde el panel. Registrar los contadores y la referencia de configuración.
+2. Comprobar por separado una edición de B sin aprobación y una versión aprobada publicada pero no activada. Pulsar **Refresh connections** en cada caso: B no debe aparecer ni recibir contactos. Activar después la versión aprobada de B, sin reiniciar el backend.
+3. Refrescar **Configure connections**. **Approved destination** debe mostrar B para la misma clave, conservar la identidad guardada y ocultar la verificación de A. Refrescar no debe iniciar una prueba ni modificar la configuración.
+4. Pulsar **Test connection**. El contador de A no aumenta y el de B aumenta una vez; solo se confirma éxito si B devuelve la identidad esperada. Repetir con identidad distinta y comprobar que no hay éxito.
+5. Con el doble, retener una prueba vinculada a A antes de iniciar el contacto y retener otra después de que A responda pero antes de confirmar. Activar B en cada caso y comprobar, respectivamente, cero contactos nuevos a A y ningún éxito de la versión anterior. El panel no debe restaurar el resultado de una solicitud anterior al refresco.
+
+Ejecutar la suite focalizada con las regresiones añadidas, no como sustituto de la comprobación visible del selector:
+
+```powershell
+cargo test --manifest-path backend/Cargo.toml --locked --features local-connection-fixture --test agent_onboarding_connection
+npm --prefix frontend run test -- --run src/tests/agent-onboarding-connection.spec.ts
+```
+
+Registrar el puerto mostrado, las versiones aplicadas, los contadores y los resultados; no incluir secretos. Esta evidencia no sustituye SC-004.
+
+### Evidencia local de T026–T030
+
+- **RED → GREEN:** en Rust la lectura aprobada omitía el puerto; en Vue la opción mostraba solo la etiqueta. Tras el cambio, las suites focalizadas de conexión pasaron: Rust 3/3 y Vue 3/3. Suite Rust con el doble habilitado: 37/37; Vitest: 21/21; build de Vue (incluida la comprobación de tipos): correcto.
+- **Chromium y SQLite temporal:** el selector mostró `SIPI Insight (59915)` en la versión 1. La versión 2 publicada pero no activada y la edición no aprobada no habilitaron B; su contador quedó en cero. Al activar la versión 3 sin reiniciar, **Refresh connections** mostró `SIPI Insight (59916)`, conservó selección, identidad y revisión guardadas, y limpió la verificación previa sin guardar ni contactar. Los contadores se mantuvieron en A=1 y B=0 hasta que se pulsó **Test connection**. La identidad correcta verificó B y una identidad distinta se rechazó; el recuento final fue A=1 y B=2.
+- **Vigencia:** Rust comprobó que un intento en cola aún no vinculado solo contacta B si B se activa antes de adquirir la guarda; la resolución y el inicio del contacto comparten esa guarda. Una respuesta en curso del puerto sustituido no produjo éxito, tampoco al volver al mismo puerto con una nueva versión de aprobación. Vue descartó una respuesta de una prueba iniciada antes del refresco. Guardado y prueba rechazaron el puerto enviado por el cliente.
+- **Límite:** solo listeners sintéticos en loopback. No hubo contacto con SIPI real; SC-004 y T025 siguen pendientes.
+
 ## Aceptación real (SC-004)
 
 Antes de ejecutar, obtener del responsable el contrato compatible, destino actualmente aprobado, método autorizado de comprobación de identidad y autorización explícita para la operación y el canal de autenticación concreto. No descubrir destinos ni reutilizar credenciales ambientales. Con esa aprobación y el adaptador implementado, seleccionar el destino en el panel y ejecutar **Test connection**. Registrar fecha, entorno, referencia del contrato, resultado y evidencia no sensible de que no hubo consultas de contenido ni cambios de permisos.
@@ -94,7 +120,7 @@ Antes de ejecutar, obtener del responsable el contrato compatible, destino actua
 
 ## Evidencia de cierre constitucional
 
-T025 se completa solo con evidencia aplicable al candidato para todos los controles y con SC-004 verificado en T022. Si falta algún resultado, informar el avance parcial sin cerrar la entrega. Referenciar pruebas existentes cuando su evidencia sea aplicable al candidato; no implementar intercambio como parte de la 003.
+T025 se completa solo con evidencia aplicable al candidato para todos los controles y con SC-004 verificado en T022. Para la ampliación, registrar también SC-005 por separado. Si falta algún resultado, informar el avance parcial sin cerrar la entrega. Referenciar pruebas existentes cuando su evidencia sea aplicable al candidato; no implementar intercambio como parte de la 003.
 
 | Control | Evidencia esperada | Resultado y referencia |
 | --- | --- | --- |

@@ -88,7 +88,7 @@ mod fixture {
             .unwrap();
         assert_eq!(
             c.get(CATALOG).await.body,
-            json!({"items":[{"id":"fixture","label":"Fixture"}]})
+            json!({"items":[{"id":"fixture","label":"Fixture","port":listener.local_addr().unwrap().port()}]})
         );
         let first = save(&mut c, "first").await;
         assert_eq!(save(&mut c, "first").await, first);
@@ -225,5 +225,156 @@ mod fixture {
                 .is_err()
         );
         assert_eq!(c.business_snapshot().await, before);
+    }
+
+    #[tokio::test]
+    async fn approved_port_update_routes_only_to_the_active_listener() {
+        let mut c = TestClient::knowledge().await;
+        c.login("admin").await;
+        let a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (port_a, port_b) = (
+            a.local_addr().unwrap().port(),
+            b.local_addr().unwrap().port(),
+        );
+        let entry = |port, version| json!({"id":"fixture","label":"SIPI Insight","port":port,"version":version});
+        let a_entry = entry(port_a, "a");
+        let b_entry = entry(port_b, "b");
+        let path = c.root.join("port-catalog.json");
+        publish(&path, 1, std::slice::from_ref(&a_entry));
+        let catalog = Catalog::fixture(path.clone());
+        c.router = application_with_catalog(c.pool.clone(), ORIGIN, &c.root, catalog.clone())
+            .await
+            .unwrap();
+        let reply = |port| json!({"items":[{"id":"fixture","label":"SIPI Insight","port":port}]});
+        assert_eq!(c.get(CATALOG).await.body, reply(port_a));
+        let saved = save(&mut c, "expected").await;
+        let request = json!({"revision":saved["revision"]});
+        let before = c.business_snapshot().await;
+
+        let (old_ok, _) = tokio::join!(
+            c.post(VERIFY, request.clone()),
+            return_identity(&a, b"\"expected\"")
+        );
+        assert_eq!(old_ok.body["status"], "verified");
+
+        publish(
+            &path.with_extension("pending.json"),
+            2,
+            std::slice::from_ref(&b_entry),
+        );
+        assert_eq!(c.get(CATALOG).await.body, reply(port_a));
+        no_contact(&b).await;
+        publish(&path, 2, &[entry(port_b, "")]);
+        assert_eq!(c.get(CATALOG).await.body, json!({"items":[]}));
+        assert_eq!(
+            c.post(VERIFY, request.clone()).await.body["status"],
+            "not_testable"
+        );
+        no_contact(&a).await;
+        no_contact(&b).await;
+
+        publish(&path, 1, std::slice::from_ref(&a_entry));
+        let replace_during_response = async {
+            let mut socket = accepted(&a).await;
+            publish(&path, 3, std::slice::from_ref(&b_entry));
+            assert_eq!(catalog.destinations().await.items.len(), 1);
+            socket.write_all(br#""expected""#).await.unwrap();
+            socket.shutdown().await.unwrap();
+        };
+        let (stale, _) = tokio::join!(c.post(VERIFY, request.clone()), replace_during_response);
+        assert_eq!(stale.body["status"], "not_testable");
+        assert_eq!(c.get(CATALOG).await.body, reply(port_b));
+
+        let injected = c
+            .request(
+                "PUT",
+                CONNECTION,
+                json!({"destination_id":"fixture","expected_identity":"expected","port":port_a}),
+                Some(ORIGIN),
+                true,
+            )
+            .await;
+        assert_eq!(injected.body["code"], "invalid_input");
+        assert_eq!(
+            c.post(VERIFY, json!({"revision":saved["revision"],"port":port_a}))
+                .await
+                .body["code"],
+            "invalid_input"
+        );
+        no_contact(&a).await;
+        no_contact(&b).await;
+
+        for (body, outcome) in [
+            (b"\"expected\"".as_slice(), "verified"),
+            (b"\"different\"".as_slice(), "identity_unverified"),
+        ] {
+            let (current, _) =
+                tokio::join!(c.post(VERIFY, request.clone()), return_identity(&b, body));
+            assert_eq!(
+                current.body,
+                json!({"status":outcome,"revision":saved["revision"]})
+            );
+        }
+        no_contact(&a).await;
+
+        let round_trip = async {
+            let mut socket = accepted(&b).await;
+            publish(&path, 4, std::slice::from_ref(&a_entry));
+            catalog.destinations().await;
+            publish(&path, 5, std::slice::from_ref(&b_entry));
+            catalog.destinations().await;
+            socket.write_all(br#""expected""#).await.unwrap();
+            socket.shutdown().await.unwrap();
+        };
+        let (stale, _) = tokio::join!(c.post(VERIFY, request.clone()), round_trip);
+        assert_eq!(stale.body["status"], "not_testable");
+
+        publish(&path, 6, std::slice::from_ref(&a_entry));
+        assert_eq!(c.get(CATALOG).await.body, reply(port_a));
+        let gate = catalog.lock().await;
+        let mut queued = Box::pin(c.post(VERIFY, request));
+        assert!(
+            std::future::poll_fn(|cx| std::task::Poll::Ready(
+                std::future::Future::poll(queued.as_mut(), cx).is_pending()
+            ))
+            .await
+        );
+        // The queued request cannot bind to A before it acquires the same gate as activation.
+        publish(&path, 7, std::slice::from_ref(&b_entry));
+        drop(gate);
+        let (current, _) = tokio::join!(queued, return_identity(&b, br#""expected""#));
+        assert_eq!(
+            current.body,
+            json!({"status":"verified","revision":saved["revision"]})
+        );
+        no_contact(&a).await;
+        no_contact(&b).await;
+        assert_eq!(c.business_snapshot().await, before);
+        println!(
+            "Port A={port_a}, port B={port_b}; versions 1/A, rejected 2, 3/B, 4/A, 5/B, 6/A, 7/B; zero stale contacts."
+        );
+    }
+
+    async fn accepted(listener: &TcpListener) -> tokio::net::TcpStream {
+        timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+    }
+
+    async fn return_identity(listener: &TcpListener, body: &[u8]) {
+        let mut socket = accepted(listener).await;
+        socket.write_all(body).await.unwrap();
+        socket.shutdown().await.unwrap();
+    }
+
+    async fn no_contact(listener: &TcpListener) {
+        assert!(
+            timeout(Duration::from_millis(40), listener.accept())
+                .await
+                .is_err()
+        );
     }
 }

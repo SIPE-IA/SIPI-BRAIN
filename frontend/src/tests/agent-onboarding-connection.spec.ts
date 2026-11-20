@@ -63,7 +63,7 @@ test('uses a saved approved destination and discards a reply after configuration
     if (path === '/api/admin/agents') return jsonResponse({ items: [
       { id: 'a', name: 'Agent', active: true, connection: { destination_id: 'fixture', expected_identity: 'first', revision } },
     ] })
-    if (path === '/api/admin/connection-destinations') return jsonResponse({ items: [{ id: 'fixture', label: 'Approved local fixture' }] })
+    if (path === '/api/admin/connection-destinations') return jsonResponse({ items: [{ id: 'fixture', label: 'Approved local fixture', port: 18081 }] })
     if (path === '/api/admin/agents/a/connection') {
       expect(init?.method).toBe('PUT')
       expect(JSON.parse(String(init?.body))).toEqual({ destination_id: 'fixture', expected_identity: 'second' })
@@ -107,5 +107,68 @@ test('uses a saved approved destination and discards a reply after configuration
     await flushPromises()
     expect(view.text()).toContain(copy)
   }
+  view.unmount()
+})
+
+test('refresh displays the active port and drops earlier results for the same destination', async () => {
+  let port = 18081
+  let failRefresh = false
+  let attempts = 0
+  let writes = 0
+  let finishEarlier!: (response: Response) => void
+  const earlier = new Promise<Response>(resolve => { finishEarlier = resolve })
+  const verified = () => jsonResponse({ revision: 'r1', status: 'verified' })
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (path, init) => {
+    if (path === '/api/session') return jsonResponse({ user: null, csrf_token: 'token' })
+    if (path === '/api/admin/wikis') return jsonResponse({ items: [], eligible_agents: [] })
+    if (path === '/api/admin/agents') return jsonResponse({ items: [
+      { id: 'a', name: 'SIPI Insight', active: true,
+        connection: { destination_id: 'approved', expected_identity: 'insight', revision: 'r1' } },
+    ] })
+    if (path === '/api/admin/connection-destinations') {
+      return failRefresh ? jsonResponse({}, 500) : jsonResponse({ items: [{ id: 'approved', label: 'SIPI Insight', port }] })
+    }
+    if (init?.method === 'PUT') writes++
+    if (path === '/api/admin/agents/a/connection/test') {
+      expect(JSON.parse(String(init?.body))).toEqual({ revision: 'r1' })
+      return ++attempts === 2 ? earlier : verified()
+    }
+    throw new Error('Unexpected request')
+  }))
+  const view = mount(WikiAdminCreateView, { props: { api: new ApiClient() } })
+  const click = (name: string) => view.findAll('button').find(button => button.text() === name)!.trigger('click')
+  await click('Configure connections')
+  await flushPromises()
+  await view.get('select[name="connection-agent"]').setValue('a')
+  const destination = () => view.get<HTMLSelectElement>('select[name="connection-destination"]')
+  const identity = () => view.get<HTMLInputElement>('input[name="expected-identity"]')
+  expect(destination().get('option[value="approved"]').text()).toContain('18081')
+  await click('Test connection')
+  await flushPromises()
+  expect(view.text()).toContain('Connection verified.')
+  port = 18082
+  await click('Refresh connections')
+  await flushPromises()
+  expect(view.text()).not.toContain('Connection verified.')
+  expect(destination().get('option[value="approved"]').text()).toContain('18082')
+  expect(destination().element.value).toBe('approved')
+  expect(identity().element.value).toBe('insight')
+  expect([attempts, writes]).toEqual([1, 0])
+
+  await click('Test connection')
+  await flushPromises()
+  port = 18081
+  await click('Refresh connections')
+  await flushPromises()
+  finishEarlier(verified())
+  await flushPromises()
+  expect(view.text()).not.toContain('Connection verified.')
+  expect([attempts, writes]).toEqual([2, 0])
+  failRefresh = true
+  await click('Refresh connections')
+  await flushPromises()
+  expect(destination().find('option[value="approved"]:not([disabled])').exists()).toBe(false)
+  expect(view.find('[role="alert"]').exists()).toBe(true)
+  expect(view.text()).not.toContain('Connection verified.')
   view.unmount()
 })

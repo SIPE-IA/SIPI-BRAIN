@@ -110,7 +110,7 @@ onMounted(load)
         <select v-model="destination" name="connection-destination" :disabled="loading || saving">
           <option value="">Select a destination</option>
           <option v-if="destination && !allowed" :value="destination" disabled>Saved destination unavailable</option>
-          <option v-for="item in destinations" :key="item.id" :value="item.id">{{ item.label }}</option>
+          <option v-for="item in destinations" :key="item.id" :value="item.id">{{ item.label }} ({{ item.port }})</option>
         </select>
       </label>
       <label>Expected identity <input v-model="identity" name="expected-identity" required :disabled="loading || saving"></label>

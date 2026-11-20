@@ -35,6 +35,7 @@ struct Approval {
 pub struct Destination {
     pub id: String,
     pub label: String,
+    pub port: u16,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -87,6 +88,7 @@ impl Catalog {
                 .map(|a| Destination {
                     id: a.id.clone(),
                     label: a.label.clone(),
+                    port: a.port,
                 })
                 .collect(),
         }
