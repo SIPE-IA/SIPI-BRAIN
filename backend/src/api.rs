@@ -50,6 +50,7 @@ pub async fn application_with_catalog(
         }
         origins.push(dev_origin);
     }
+    let insight_memory = crate::insight_memory::router(pool.clone());
     let state = AppState {
         pool,
         origins: Arc::new(origins),
@@ -96,7 +97,8 @@ pub async fn application_with_catalog(
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(state.clone(), protect))
         .layer(sessions)
-        .with_state(state);
+        .with_state(state)
+        .nest("/agent-memory/v1", insight_memory);
     Ok(Router::new()
         .route("/api", any(not_found))
         .nest("/api", api)

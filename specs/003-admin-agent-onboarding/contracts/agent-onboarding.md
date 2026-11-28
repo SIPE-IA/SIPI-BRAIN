@@ -22,6 +22,12 @@ Diseño para la API local; no describe endpoints de un agente SIPI real. Todas l
 - Una actualización aprobada del puerto usa el mismo punto de activación. Desde ese punto, `GET` publica solo el puerto nuevo bajo la misma clave. Una nueva prueba resuelve el destino desde la aprobación activa. Una prueba que ya haya quedado vinculada a la versión anterior no inicia contacto si esta fue sustituida antes del contacto; si ya contactó, no confirma éxito con una respuesta pendiente de esa versión. En ambos casos devuelve `not_testable`. Guardado y prueba no aceptan del cliente un puerto alternativo; la activación no cambia la revisión de configuración guardada.
 - El servidor no sigue redirecciones, no descubre servicios y no permite que la solicitud reemplace el destino o el mecanismo de autenticación. Solo el adaptador autorizado puede contactar el destino efectivo, con plazo total y sin leer o transferir contenido. Resultado y trazas contienen únicamente metadatos seguros, nunca cuerpos ni credenciales.
 
+## Perfil mTLS del piloto local
+
+Este perfil ejecuta únicamente la comprobación de identidad de la 003. LLMwiki resuelve el puerto desde el catálogo activo y abre TLS solo hacia `127.0.0.1`. El cliente presenta su certificado, valida la CA, la identidad de red y la huella SHA-256 del certificado de Insight asociada a la identidad esperada. Tras validar el certificado, comprueba `GET /health/live` por el mismo canal autenticado, sin redirecciones. La respuesta de salud por sí sola no demuestra identidad. No se llama a rutas de memoria ni se otorgan permisos de wiki.
+
+El adaptador local traduce el resultado al contrato existente: `verified` solo con identidad coincidente y aprobación vigente; `unreachable` ante error de transporte; `identity_unverified` si no se acredita la identidad; `not_testable` si la configuración o aprobación no es válida, o se rechaza una redirección. El catálogo se administra fuera del panel y no registra secretos. No se habilita por defecto y no autoriza otros entornos.
+
 ## Panel
 
 Ofrecer **Register agent**, reutilizar **Create wiki** y mostrar el selector de destinos aprobados y **Test connection** para la configuración guardada. Tras un alta confirmada, refrescar el listado y la elegibilidad de wikis; si falla el refresco, distinguirlo del resultado del alta. Sin configuración o destinos compatibles, mostrar un estado claro sin bloquear el alta ni la creación de la wiki. No reutilizar el resultado si la vista cambia de agente/revisión o una respuesta llega fuera de orden.

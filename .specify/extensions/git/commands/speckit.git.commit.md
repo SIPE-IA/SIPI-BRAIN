@@ -1,63 +1,24 @@
 ---
-description: "Auto-commit changes after a Spec Kit command completes"
+description: "Confirma únicamente cambios de la especificación activa"
 ---
 
-# Auto-Commit Changes
+# Autocommit de la spec activa
 
-Automatically stage and commit all changes after a Spec Kit command completes.
+Este hook opcional requiere Git y Python 3.9 o posterior. Los puntos de entrada de PowerShell y Bash usan la misma implementación.
 
-## Behavior
+## Alcance
 
-This command is invoked as a hook after (or before) core commands. It:
+1. El evento debe estar habilitado en el archivo de configuración de Git de Spec Kit. Habilitarlo no convierte el hook opcional en obligatorio.
+2. El directorio activo se toma de `SPECIFY_FEATURE_DIRECTORY` o, si no está definido, de `.specify/feature.json`. Debe ser un directorio directo `specs/<feature>` del repositorio que contenga `spec.md`. No se infiere el alcance de la rama ni se prepara el resto del proyecto.
+3. Solo se incluyen archivos nuevos no ignorados, modificados o eliminados dentro de esa carpeta. Se conserva lo que ya está preparado fuera de ella. Si hay archivos preparados dentro de la spec, el hook se detiene para no reemplazar la selección del usuario.
+4. Si el repositorio tiene hooks de Git que podrían intervenir al preparar o confirmar cambios, el autocommit se detiene. Usa el flujo manual del repositorio; el hook de Spec Kit no se salta esos controles.
+5. Si no hay una spec activa o no hay cambios en ella, el hook no crea un commit. Un directorio inválido produce error. Los eventos de la constitución se omiten: su archivo no pertenece a una spec.
 
-1. Determines the event name from the hook context (e.g., if invoked as an `after_specify` hook, the event is `after_specify`; if `before_plan`, the event is `before_plan`)
-2. Checks `.specify/extensions/git/git-config.yml` for the `auto_commit` section
-3. Looks up the specific event key to see if auto-commit is enabled
-4. Falls back to `auto_commit.default` if no event-specific key exists
-5. Determines the commit message based on `commit_style` (see below)
-6. If enabled and there are uncommitted changes, runs `git add .` + `git commit`
+## Ejecución
 
-## Commit Message Styles
+- PowerShell: `.specify/extensions/git/scripts/powershell/auto-commit.ps1 <evento> [-MessageFile <archivo>]`
+- Bash: `.specify/extensions/git/scripts/bash/auto-commit.sh <evento> [--message-file <archivo>]`
 
-Controlled by the `commit_style` key in `.specify/extensions/git/git-config.yml`:
+La configuración del proyecto usa `commit_style: conventional`. Sin mensaje explícito se genera uno convencional, por ejemplo, `docs(spec): save 005-wiki-rfd-insight after tasks`. Para personalizarlo, inspecciona solo la spec activa y guarda un asunto convencional de una línea en un archivo temporal **fuera del repositorio**. Pasa la ruta al hook; el consumidor del archivo es responsable de eliminarlo. No interpoles el mensaje en un comando de shell.
 
-- **`fixed`** (default): use the per-command `message` if configured, otherwise a generic `[Spec Kit] Auto-commit <phase> <command>` message.
-- **`conventional`**: inspect the actual changes (`git diff` / `git status`) since the last commit and generate a single-line [Conventional Commit](https://www.conventionalcommits.org/) message (`type(scope): subject`, e.g. `feat: add OAuth specification` or `docs: update implementation plan`) that accurately summarizes the change. Write this message to a temporary file and pass the file's path to the script (see Execution below). The configured `message` values are ignored in this mode.
-
-## Execution
-
-Determine the event name from the hook that triggered this command, then run the script:
-
-- **Bash**: `.specify/extensions/git/scripts/bash/auto-commit.sh <event_name> [--message-file <path>]`
-- **PowerShell**: `.specify/extensions/git/scripts/powershell/auto-commit.ps1 <event_name> [-MessageFile <path>]`
-
-Replace `<event_name>` with the actual hook event (e.g., `after_specify`, `before_plan`, `after_implement`). Only pass a generated message when `commit_style: conventional` is configured — first check `.specify/extensions/git/git-config.yml` for the value of `commit_style`:
-
-- If `conventional`: inspect the diff and generate a Conventional Commit message. **Do not interpolate the generated message directly into a shell command string** — its content is derived from repository changes and may contain characters (quotes, `$(...)`, backticks) that a shell would execute or that would break command quoting. Instead, write the message to a temporary file using your file-editing tool (not a shell `echo`/`printf`), then pass that file's path via `--message-file <path>` (Bash) or `-MessageFile <path>` (PowerShell).
-- If `fixed` or absent: run the script with just `<event_name>`; it uses the configured/static message.
-
-## Configuration
-
-In `.specify/extensions/git/git-config.yml`:
-
-```yaml
-# "fixed" (default) uses the messages below; "conventional" asks the agent
-# to generate a Conventional Commit message from the diff instead.
-commit_style: fixed
-
-auto_commit:
-  default: false          # Global toggle — set true to enable for all commands
-  after_specify:
-    enabled: true          # Override per-command
-    message: "[Spec Kit] Add specification"
-  after_plan:
-    enabled: false
-    message: "[Spec Kit] Add implementation plan"
-```
-
-## Graceful Degradation
-
-- If Git is not available or the current directory is not a repository: skips with a warning
-- If no config file exists: skips (disabled by default)
-- If no changes to commit: skips with a message
-- If `commit_style: conventional` is set and no generated message was supplied: fails with a clear error instead of silently falling back to the fixed message format
+El modo heredado `fixed` ignora los mensajes generados y usa el mensaje configurado. Ejecutar este hook puede crear un commit: no lo invoques cuando el usuario haya pedido trabajar sin commits.

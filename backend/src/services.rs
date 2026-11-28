@@ -139,36 +139,71 @@ pub async fn admin_agents(
             .await?;
     tx.commit().await?;
     Ok(Items {
-        items: rows.into_iter().map(|(id, name, active, destination, identity, revision)| {
-            let connection = destination.zip(identity).zip(revision).map(|((destination_id, expected_identity), revision)| {
-                ConnectionSummary { destination_id, expected_identity, revision }
-            });
-            AgentOnboardingItem { id, name, active, connection }
-        }).collect(),
+        items: rows
+            .into_iter()
+            .map(|(id, name, active, destination, identity, revision)| {
+                let connection = destination.zip(identity).zip(revision).map(
+                    |((destination_id, expected_identity), revision)| ConnectionSummary {
+                        destination_id,
+                        expected_identity,
+                        revision,
+                    },
+                );
+                AgentOnboardingItem {
+                    id,
+                    name,
+                    active,
+                    connection,
+                }
+            })
+            .collect(),
     })
 }
 
-type AgentProjection = (String, String, bool, Option<String>, Option<String>, Option<String>);
+type AgentProjection = (
+    String,
+    String,
+    bool,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 pub async fn connection_config(
-    pool: &SqlitePool, user: &User, agent: &str,
+    pool: &SqlitePool,
+    user: &User,
+    agent: &str,
 ) -> Result<Option<ConnectionSummary>, ApiError> {
     let mut tx = pool.begin().await?;
     access::admin_on(&mut tx, &user.id).await?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?)")
-        .bind(agent).fetch_one(&mut *tx).await?;
+        .bind(agent)
+        .fetch_one(&mut *tx)
+        .await?;
     if !exists {
         return Err(ApiError(ErrorCode::InvalidInput));
     }
-    let config: Option<(String, String, String)> =
-        sqlx::query_as("SELECT destination_id,expected_identity,revision FROM agent_connections WHERE agent_id=?")
-            .bind(agent).fetch_optional(&mut *tx).await?;
+    let config: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT destination_id,expected_identity,revision FROM agent_connections WHERE agent_id=?",
+    )
+    .bind(agent)
+    .fetch_optional(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(config.map(|(destination_id, expected_identity, revision)| ConnectionSummary { destination_id, expected_identity, revision }))
+    Ok(config.map(
+        |(destination_id, expected_identity, revision)| ConnectionSummary {
+            destination_id,
+            expected_identity,
+            revision,
+        },
+    ))
 }
 
 pub async fn save_connection(
-    pool: &SqlitePool, user: &User, agent: &str, config: ConnectionInput,
+    pool: &SqlitePool,
+    user: &User,
+    agent: &str,
+    config: ConnectionInput,
 ) -> Result<ConnectionSummary, ApiError> {
     text(&config.expected_identity)?;
     db::write(pool, |conn| {
@@ -212,17 +247,24 @@ pub async fn register_agent(
                 return Err(ApiError(ErrorCode::InvalidInput));
             }
             text(&name)?;
-            let result = sqlx::query("INSERT INTO agents(id,name) VALUES(?,?) ON CONFLICT(id) DO NOTHING")
-                .bind(&id)
-                .bind(&name)
-                .execute(conn)
-                .await?;
+            let result =
+                sqlx::query("INSERT INTO agents(id,name) VALUES(?,?) ON CONFLICT(id) DO NOTHING")
+                    .bind(&id)
+                    .bind(&name)
+                    .execute(conn)
+                    .await?;
             if result.rows_affected() == 0 {
                 return Err(ApiError(ErrorCode::AgentAlreadyExists));
             }
-            Ok(AgentOnboardingItem { id, name, active: true, connection: None })
+            Ok(AgentOnboardingItem {
+                id,
+                name,
+                active: true,
+                connection: None,
+            })
         })
-    }).await
+    })
+    .await
 }
 
 pub async fn wiki_activity(
@@ -361,9 +403,12 @@ fn summary(row: &SqliteRow) -> Result<RecordSummary, ApiError> {
     })
 }
 fn revision(row: &SqliteRow) -> Result<Revision, ApiError> {
+    revision_with_ids(row, row.try_get("id")?, row.try_get("record_id")?)
+}
+fn revision_with_ids(row: &SqliteRow, id: String, record_id: String) -> Result<Revision, ApiError> {
     Ok(Revision {
-        id: row.try_get("id")?,
-        record_id: row.try_get("record_id")?,
+        id,
+        record_id,
         parent_revision_id: row.try_get("parent_revision_id")?,
         body_markdown: row.try_get("body_markdown")?,
         author_id: row.try_get("author_id")?,
@@ -426,12 +471,7 @@ async fn project_on(
     client: Option<&str>,
 ) -> Result<(), ApiError> {
     if let Some(project) = project {
-        let row: Option<(Option<String>,)> =
-            sqlx::query_as("SELECT client_id FROM projects WHERE id=?")
-                .bind(project)
-                .fetch_optional(&mut *conn)
-                .await?;
-        let (actual,) = row.ok_or(ApiError(ErrorCode::InvalidInput))?;
+        let actual = project_client_on(conn, project).await?;
         if client.is_some() && actual.as_deref() != client {
             return Err(ApiError(ErrorCode::InvalidInput));
         }
@@ -446,6 +486,16 @@ async fn project_on(
         }
     }
     Ok(())
+}
+async fn project_client_on(
+    conn: &mut SqliteConnection,
+    project: &str,
+) -> Result<Option<String>, ApiError> {
+    sqlx::query_scalar("SELECT client_id FROM projects WHERE id=?")
+        .bind(project)
+        .fetch_optional(conn)
+        .await?
+        .ok_or(ApiError(ErrorCode::InvalidInput))
 }
 async fn event(
     conn: &mut SqliteConnection,
@@ -567,25 +617,103 @@ pub async fn create_record(
 ) -> Result<RecordDetail, ApiError> {
     let user = user.clone();
     let wiki = wiki.to_owned();
-    db::write(pool,move|conn| {let user=user.clone();let wiki=wiki.clone();let mut input=input.clone();Box::pin(async move {
-        access::assignment_on(conn,&user.id,&wiki).await?;
-        input.submission_id=submission(&input.submission_id)?;text(&input.title)?;text(&input.body_markdown)?;
-        let hash=fingerprint((&wiki,&input))?;
-        let previous:Option<(String,String)>=sqlx::query_as("SELECT payload_hash,record_id FROM record_submissions WHERE author_id=? AND submission_id=?").bind(&user.id).bind(&input.submission_id).fetch_optional(&mut *conn).await?;
-        if let Some((previous_hash,record))=previous {
-            if previous_hash!=hash {return Err(ApiError(ErrorCode::IdempotencyConflict));}
-            return detail_on(conn,&wiki,&record).await;
+    db::write(pool, move |conn| {
+        let (user, wiki, input) = (user.clone(), wiki.clone(), input.clone());
+        Box::pin(async move {
+            access::assignment_on(conn, &user.id, &wiki).await?;
+            create_record_on(conn, &user.id, &wiki, input, SourceScope::Wiki).await
+        })
+    })
+    .await
+}
+
+pub(crate) enum SourceScope {
+    Wiki,
+    Project,
+}
+
+async fn project_source_ids_on(
+    conn: &mut SqliteConnection,
+    wiki: &str,
+    project: &str,
+    ids: &[String],
+) -> Result<(), ApiError> {
+    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT count(*) FROM original_sources WHERE wiki_id=",
+    );
+    query
+        .push_bind(wiki)
+        .push(" AND project_id=")
+        .push_bind(project)
+        .push(" AND id IN (");
+    let mut params = query.separated(", ");
+    for id in ids {
+        params.push_bind(id);
+    }
+    params.push_unseparated(")");
+    let found: i64 = query.build_query_scalar().fetch_one(conn).await?;
+    if found != ids.len() as i64 {
+        return Err(ApiError(ErrorCode::InvalidInput));
+    }
+    Ok(())
+}
+
+/// Persists a record without authorizing it. The caller must verify the actor,
+/// write permission, and applicable scope in this same transaction on every call.
+/// `SourceScope` validates sources only when creating a record. A matching
+/// replay returns the existing record without revalidating source membership.
+pub(crate) async fn create_record_on(
+    conn: &mut SqliteConnection,
+    author: &str,
+    wiki: &str,
+    mut input: RecordInput,
+    source_scope: SourceScope,
+) -> Result<RecordDetail, ApiError> {
+    input.submission_id = submission(&input.submission_id)?;
+    text(&input.title)?;
+    text(&input.body_markdown)?;
+    let hash = fingerprint((wiki, &input))?;
+    let previous:Option<(String,String)>=sqlx::query_as("SELECT payload_hash,record_id FROM record_submissions WHERE author_id=? AND submission_id=?").bind(author).bind(&input.submission_id).fetch_optional(&mut *conn).await?;
+    if let Some((previous_hash, record)) = previous {
+        if previous_hash != hash {
+            return Err(ApiError(ErrorCode::IdempotencyConflict));
         }
-        if input.kind==RecordKind::Rfd && input.project_id.is_none() {return Err(ApiError(ErrorCode::InvalidInput));}
-        project_on(conn,input.project_id.as_deref(),input.client_id.as_deref()).await?;
-        source_ids_on(conn,&wiki,&input.source_ids).await?;
-        let record=id();let revision=Revision{id:id(),record_id:record.clone(),parent_revision_id:None,body_markdown:input.body_markdown,author_id:user.id.clone(),created_at:db::now(),epistemic_kind:input.epistemic_kind};
-        sqlx::query("INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES(?,?,?,?,?,?,?,1,'active')").bind(&record).bind(&wiki).bind(enum_value(&input.kind)).bind(&input.title).bind(&input.project_id).bind(&input.client_id).bind(&revision.id).execute(&mut *conn).await?;
-        add_revision(conn,&revision,&input.source_ids).await?;
-        sqlx::query("INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES(?,?,?,?)").bind(&user.id).bind(&input.submission_id).bind(hash).bind(&record).execute(&mut *conn).await?;
-        event(conn,&wiki,&user.id,"record_created",&record).await?;
-        detail_on(conn,&wiki,&record).await
-    })}).await
+        return detail_on(conn, wiki, &record).await;
+    }
+    if input.kind == RecordKind::Rfd && input.project_id.is_none() {
+        return Err(ApiError(ErrorCode::InvalidInput));
+    }
+    project_on(
+        conn,
+        input.project_id.as_deref(),
+        input.client_id.as_deref(),
+    )
+    .await?;
+    match source_scope {
+        SourceScope::Wiki => source_ids_on(conn, wiki, &input.source_ids).await?,
+        SourceScope::Project => {
+            let project = input
+                .project_id
+                .as_deref()
+                .ok_or(ApiError(ErrorCode::InvalidInput))?;
+            project_source_ids_on(conn, wiki, project, &input.source_ids).await?;
+        }
+    }
+    let record = id();
+    let revision = Revision {
+        id: id(),
+        record_id: record.clone(),
+        parent_revision_id: None,
+        body_markdown: input.body_markdown,
+        author_id: author.to_owned(),
+        created_at: db::now(),
+        epistemic_kind: input.epistemic_kind,
+    };
+    sqlx::query("INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES(?,?,?,?,?,?,?,1,'active')").bind(&record).bind(wiki).bind(enum_value(&input.kind)).bind(&input.title).bind(&input.project_id).bind(&input.client_id).bind(&revision.id).execute(&mut *conn).await?;
+    add_revision(conn, &revision, &input.source_ids).await?;
+    sqlx::query("INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES(?,?,?,?)").bind(author).bind(&input.submission_id).bind(hash).bind(&record).execute(&mut *conn).await?;
+    event(conn, wiki, author, "record_created", &record).await?;
+    detail_on(conn, wiki, &record).await
 }
 
 pub async fn get_record(
@@ -599,6 +727,67 @@ pub async fn get_record(
     let result = detail_on(&mut tx, wiki, record).await?;
     tx.commit().await?;
     Ok(result)
+}
+
+/// Reads the assigned wiki only. Cross-agent authorization and transfer are
+/// separate: this function never grants access on behalf of another agent.
+pub async fn retrieve_rfds(
+    pool: &SqlitePool,
+    user: &User,
+    wiki: &str,
+    project: &str,
+    client: Option<&str>,
+) -> Result<Items<ScopedRfd>, ApiError> {
+    let mut tx = pool.begin().await?;
+    access::assignment_on(&mut tx, &user.id, wiki).await?;
+    text(project)?;
+    if let Some(client) = client {
+        text(client)?;
+    }
+    if project_client_on(&mut tx, project).await?.as_deref() != client {
+        return Err(ApiError(ErrorCode::InvalidInput));
+    }
+
+    let rows = sqlx::query(
+        "SELECT r.*, v.id AS matched_revision_id, v.parent_revision_id,
+                v.body_markdown, v.author_id, v.created_at, v.epistemic_kind,
+                (SELECT json_group_array(json_object(
+                    'source_id', p.id, 'origin_kind', p.origin_kind,
+                    'origin_ref', p.origin_ref, 'locator', p.locator))
+                 FROM (SELECT s.id, s.origin_kind, s.origin_ref, f.locator
+                       FROM source_references f JOIN original_sources s ON s.id = f.source_id
+                       WHERE f.revision_id = v.id AND s.wiki_id = r.wiki_id
+                         AND s.project_id = r.project_id
+                       ORDER BY s.id) p) AS provenance
+         FROM records r
+         LEFT JOIN revisions v ON v.id = r.head_revision_id AND v.record_id = r.id
+         WHERE r.wiki_id = ? AND r.kind = 'rfd' AND r.project_id = ? AND r.client_id IS ?
+         ORDER BY r.id",
+    )
+    .bind(wiki)
+    .bind(project)
+    .bind(client)
+    .fetch_all(&mut *tx)
+    .await?;
+    let items = rows
+        .iter()
+        .map(|row| {
+            let record = summary(row)?;
+            let revision_id: String = row
+                .try_get::<Option<String>, _>("matched_revision_id")?
+                .ok_or(ApiError(ErrorCode::InternalError))?;
+            let revision = revision_with_ids(row, revision_id, record.id.clone())?;
+            let sources = serde_json::from_str(row.try_get("provenance")?)
+                .map_err(|_| ApiError(ErrorCode::InternalError))?;
+            Ok(ScopedRfd {
+                record,
+                revision,
+                sources,
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    tx.commit().await?;
+    Ok(Items { items })
 }
 
 pub async fn records(
@@ -894,4 +1083,201 @@ pub async fn events(
         .collect::<Result<Vec<_>, _>>()?;
     tx.commit().await?;
     Ok(Items { items })
+}
+
+/// Records are released only to the trusted caller and only after the audit insert.
+pub struct ExchangeOutcome {
+    pub status: ExchangeReceiptState,
+    pub records: Vec<crate::integrations::RetrievedRfd>,
+    pub receipt: Option<ExchangeReceipt>,
+}
+
+impl ExchangeOutcome {
+    fn stopped(status: ExchangeReceiptState) -> Self {
+        Self {
+            status,
+            records: Vec::new(),
+            receipt: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ExchangeError {
+    ScopeRead(sqlx::Error),
+    /// No records were released. A transport call may already have occurred;
+    /// the caller must not automatically retry this exchange.
+    AuditWrite {
+        transport_outcome: ExchangeReceiptState,
+        source: sqlx::Error,
+    },
+}
+
+/// Internal exchange only. The caller supplies an authenticated principal and
+/// a trusted Unix clock sample; no HTTP route or live adapter is registered here.
+pub async fn execute_exchange<T: crate::integrations::ExchangeTransport>(
+    pool: &SqlitePool,
+    transport: &mut T,
+    config: &crate::config::ExchangeConfig<'_>,
+    principal: Option<&str>,
+    request: &crate::integrations::ExchangeRequest,
+    observed_at: u64,
+) -> Result<ExchangeOutcome, ExchangeError> {
+    use crate::integrations::{Authorization, ExchangeFailure, check_connection};
+    use ExchangeReceiptState::{Denied, Indeterminate, Transferred, Unavailable};
+    use std::time::Duration;
+
+    let failure_status = |failure| match failure {
+        ExchangeFailure::Denied | ExchangeFailure::IdentityMismatch => Denied,
+        ExchangeFailure::Unavailable
+        | ExchangeFailure::Timeout
+        | ExchangeFailure::Indeterminate => Unavailable,
+    };
+    if principal != Some(request.requester.as_str()) || !request.valid() {
+        return Ok(ExchangeOutcome::stopped(Denied));
+    }
+    let Some((source, _)) = config.parties(&request.origin_wiki, &request.destination) else {
+        return Ok(ExchangeOutcome::stopped(Unavailable));
+    };
+    if observed_at == 0 || i64::try_from(observed_at).is_err() {
+        return Ok(ExchangeOutcome::stopped(Unavailable));
+    }
+
+    let started = tokio::time::Instant::now();
+    let scope_ok: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ? AND client_id IS ?)
+            AND EXISTS(SELECT 1 FROM wikis WHERE id = ? AND agent_id = ?)
+            AND (SELECT count(*) FROM agents WHERE active = 1 AND id IN (?, ?, ?))
+                = (SELECT count(DISTINCT value) FROM json_each(json_array(?, ?, ?)))",
+    )
+    .bind(&request.project_id)
+    .bind(&request.client_id)
+    .bind(&request.origin_wiki)
+    .bind(source)
+    .bind(source)
+    .bind(&request.requester)
+    .bind(&request.destination)
+    .bind(source)
+    .bind(&request.requester)
+    .bind(&request.destination)
+    .fetch_one(pool)
+    .await
+    .map_err(ExchangeError::ScopeRead)?;
+    if !scope_ok {
+        return Ok(ExchangeOutcome::stopped(Denied));
+    }
+
+    let connection = match check_connection(
+        transport,
+        config,
+        principal,
+        request,
+        Duration::from_secs(observed_at).saturating_add(started.elapsed()),
+    )
+    .await
+    {
+        Ok(connection) => connection,
+        Err(failure) => return Ok(ExchangeOutcome::stopped(failure_status(failure))),
+    };
+    let (decision, status, records) = match connection.authorize_exchange().await {
+        Ok(Authorization::Denied(decision)) => (decision, Denied, Vec::new()),
+        Ok(Authorization::Allowed(permit)) => {
+            let decision = permit.decision().clone();
+            if i64::try_from(decision.expires_at).is_err() {
+                return Ok(ExchangeOutcome::stopped(Denied));
+            }
+            match permit.retrieve_authorized().await {
+                Ok(records) if !records.is_empty() => (decision, Transferred, records),
+                Err(ExchangeFailure::Indeterminate) => (decision, Indeterminate, Vec::new()),
+                _ => (decision, Unavailable, Vec::new()),
+            }
+        }
+        Err(failure) => return Ok(ExchangeOutcome::stopped(failure_status(failure))),
+    };
+    let recorded_at = observed_at.saturating_add(started.elapsed().as_secs());
+    let (status, records) = if status == Transferred && recorded_at >= decision.expires_at {
+        (Unavailable, Vec::new())
+    } else {
+        (status, records)
+    };
+    let (Ok(decided_at), Ok(expires_at), Ok(recorded_at)) = (
+        i64::try_from(decision.decided_at),
+        i64::try_from(decision.expires_at),
+        i64::try_from(recorded_at),
+    ) else {
+        return Ok(ExchangeOutcome::stopped(Unavailable));
+    };
+    let receipt = ExchangeReceipt {
+        id: id(),
+        requester_id: request.requester.clone(),
+        origin_wiki_id: request.origin_wiki.clone(),
+        recipient_id: request.destination.clone(),
+        purpose: request.purpose.clone(),
+        project_id: request.project_id.clone(),
+        client_id: request.client_id.clone(),
+        requested_refs: request.references.clone(),
+        allowed_refs: decision.allowed_references,
+        decision: if decision.allowed {
+            ExchangeDecisionKind::Allowed
+        } else {
+            ExchangeDecisionKind::Denied
+        },
+        mediator_id: Some(decision.mediator),
+        decision_ref: Some(decision.decision_ref),
+        decided_at: Some(decided_at),
+        expires_at: Some(expires_at),
+        recorded_at,
+        state: status,
+    };
+    let delivered: Vec<_> = records.iter().map(|record| &record.reference).collect();
+
+    // One local write, after transport has returned. No content bodies enter the receipt.
+    sqlx::query(
+        "INSERT INTO exchange_receipts (
+        id, requester_id, origin_wiki_id, recipient_id, purpose, project_id, client_id,
+        requested_refs, allowed_refs, decision, mediator_id, decision_ref,
+        decided_at, expires_at, recorded_at, state, delivered_refs
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&receipt.id)
+    .bind(&receipt.requester_id)
+    .bind(&receipt.origin_wiki_id)
+    .bind(&receipt.recipient_id)
+    .bind(&receipt.purpose)
+    .bind(&receipt.project_id)
+    .bind(&receipt.client_id)
+    .bind(sqlx::types::Json(&receipt.requested_refs))
+    .bind(sqlx::types::Json(&receipt.allowed_refs))
+    .bind(if decision.allowed {
+        "allowed"
+    } else {
+        "denied"
+    })
+    .bind(&receipt.mediator_id)
+    .bind(&receipt.decision_ref)
+    .bind(receipt.decided_at)
+    .bind(receipt.expires_at)
+    .bind(receipt.recorded_at)
+    .bind(match status {
+        Transferred => "transferred",
+        Denied => "denied",
+        Unavailable => "unavailable",
+        Indeterminate => "indeterminate",
+    })
+    .bind(sqlx::types::Json(delivered))
+    .execute(pool)
+    .await
+    .map_err(|source| ExchangeError::AuditWrite {
+        transport_outcome: if decision.allowed {
+            Indeterminate
+        } else {
+            status
+        },
+        source,
+    })?;
+    Ok(ExchangeOutcome {
+        status,
+        records,
+        receipt: Some(receipt),
+    })
 }

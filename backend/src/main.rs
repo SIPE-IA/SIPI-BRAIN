@@ -33,6 +33,11 @@ enum Command {
         #[arg(long)]
         username: String,
     },
+    /// Serve one local memory request over private process pipes.
+    MemoryLocalStdio {
+        #[arg(long)]
+        principal: String,
+    },
     /// Serve API and compiled Vue bundle on loopback only.
     Serve {
         #[arg(long, default_value = "127.0.0.1:8080")]
@@ -65,13 +70,26 @@ async fn run(cli: Cli) -> Result<(), String> {
             return Err("Static directory must contain index.html.".into());
         }
     }
+    if matches!(cli.command, Command::MemoryLocalStdio { .. })
+        && std::env::var_os("SIPIBRAIN_DATA_DIR").is_none()
+    {
+        return Err("Local memory stdio requires an explicit SIPIBRAIN_DATA_DIR.".into());
+    }
     let dir = config::data_dir()?;
+    if matches!(cli.command, Command::MemoryLocalStdio { .. })
+        && (!dir.is_absolute() || !dir.join("sipibrain.db").is_file())
+    {
+        return Err("Local memory stdio requires an existing local database.".into());
+    }
     std::fs::create_dir_all(&dir).map_err(|_| "Cannot create private data directory.")?;
     let pool = db::open(&dir.join("sipibrain.db"))
         .await
         .map_err(|_| "Database initialization failed.")?;
     match cli.command {
         Command::InitDb => println!("Database initialized."),
+        Command::MemoryLocalStdio { principal } => {
+            sipibrain::local_memory_stdio::serve_once(pool.clone(), principal).await?;
+        }
         Command::SeedPilot { .. } => {
             pilot::seed(&pool).await.map_err(
                 |_| "Synthetic seed failed; existing contributions were not overwritten.",
@@ -119,23 +137,32 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .local_addr()
                 .map_err(|_| "Cannot resolve listener address.")?;
             let origin = config::origin(bound)?;
-            #[cfg(not(feature = "local-connection-fixture"))]
-            let app = api::application(pool.clone(), &origin, &static_dir).await?;
-            #[cfg(feature = "local-connection-fixture")]
-            let app = {
-                let catalog = if let Some(path) = std::env::var_os("SIPIBRAIN_LOCAL_FIXTURE_CATALOG") {
-                    let path = std::path::PathBuf::from(path);
-                    if bound.ip() != std::net::Ipv4Addr::LOCALHOST || !path.is_absolute()
-                        || path.to_string_lossy().starts_with(r"\\")
-                    {
-                        return Err("Local test catalog requires a local absolute path and a 127.0.0.1 listener.".into());
+            let catalog = if let Some(path) = std::env::var_os("SIPIBRAIN_LOCAL_MTLS_CONFIG") {
+                if bound.ip() != std::net::Ipv4Addr::LOCALHOST {
+                    return Err("Local mTLS requires an IPv4 loopback listener.".into());
+                }
+                sipibrain::agent_connection::Catalog::local_mtls(&PathBuf::from(path))?
+            } else {
+                #[cfg(feature = "local-connection-fixture")]
+                {
+                    if let Some(path) = std::env::var_os("SIPIBRAIN_LOCAL_FIXTURE_CATALOG") {
+                        let path = PathBuf::from(path);
+                        if bound.ip() != std::net::Ipv4Addr::LOCALHOST
+                            || !path.is_absolute()
+                            || path.to_string_lossy().starts_with(r"\\")
+                        {
+                            return Err("Local test catalog requires a local absolute path and a 127.0.0.1 listener.".into());
+                        }
+                        sipibrain::agent_connection::Catalog::fixture(path)
+                    } else {
+                        sipibrain::agent_connection::Catalog::default()
                     }
-                    sipibrain::agent_connection::Catalog::fixture(path)
-                } else {
-                    sipibrain::agent_connection::Catalog::default()
-                };
-                api::application_with_catalog(pool.clone(), &origin, &static_dir, catalog).await?
+                }
+                #[cfg(not(feature = "local-connection-fixture"))]
+                sipibrain::agent_connection::Catalog::default()
             };
+            let app =
+                api::application_with_catalog(pool.clone(), &origin, &static_dir, catalog).await?;
             eprintln!("Synthetic data only. Local server: {origin}");
             axum::serve(listener, app)
                 .with_graceful_shutdown(async {

@@ -1,0 +1,87 @@
+# Guía de validación — piloto 005
+
+**Estado:** piloto local parcial verificado con Insight real y datos sintéticos: identidad por mTLS, guardado y recuperación sin historial. Véase la [repetición en los repositorios originales](#repetición-en-los-repositorios-originales) y el [estado por tarea](tasks.md). CA5 completa y el cierre constitucional siguen pendientes.
+
+## Preflight T001 — 2026-11-21
+
+- LLMwiki: carpeta principal en `codex/004-office-executive` (`893d02c`), con cambios preexistentes. La rama de la 005 está en `257346f`. Una simulación de la actualización del índice y el árbol de trabajo hacia la 005 rechazó la operación por cambios locales en `AGENTS.md`; no se cambió de rama ni se movieron esos cambios.
+- SIPI Insight: checkout local en `749261a`, con cambios y archivos sin seguimiento en módulos que necesitan T007 y T011. No se escribieron archivos en ese repositorio ni se conectó el agente real.
+- Herramientas comprobadas: Rust y Cargo 1.98.0 en el canal local `stable`, compatible con `backend/rust-toolchain.toml`; el alias fijado `1.98.0` no figura como toolchain instalado. Python 3.13.5 cumple el mínimo 3.12 de `apps/agents/sipi-insight/pyproject.toml`; entorno local con pytest 9.2.0 y uv 0.12.5.
+- En ese momento solo se había completado el preflight.
+
+## Resultado del MVP controlado — 2026-11-21
+
+- T002–T011: Rust con SQLite temporal; Insight con cerebro sintético y `MockTransport`. No se conectaron los servicios entre sí ni se usaron credenciales reales.
+- RED: el contrato Rust devolvía 403 en vez de 401 y, tras autorizar el ámbito, 501 en vez de validar el guardado. Pytest no podía importar el adaptador todavía inexistente.
+- GREEN: `cargo +stable test --locked --offline --manifest-path backend/Cargo.toml --test insight_memory_contract`, 5/5; suite Rust completa, 40/40; `wiki_contract`, 4/4 tanto en la base `257346f` como en el candidato. Pytest local con `PYTHONPATH` al `src`, `-B -m pytest -p no:cacheprovider -q` sobre `test_memoria_llmwiki.py` y `test_herramientas.py`, 8/8.
+- Verificación independiente: Rust 6/6 (incluidos dos sondeos), Insight 4/4. El sondeo concurrente de reintentos y revocación quedó como prueba de regresión.
+- Límite: la lectura humana anterior conserva su autorización por wiki. El candidato no acredita CA3 completo ni debe usarse con datos reales. HU2/HU3, CA5 y el cierre constitucional siguen pendientes.
+- Stash local `4d0885e37410b35fedde1197501048339f659090`: conserva los 31 archivos ajenos a la 005.
+- Refuerzo posterior de la 005: `0010_insight_technical_author.sql` agrega la designación explícita e inmutable del autor técnico sin reescribir `0009`. Se prueba vinculación, rechazo de cuentas humanas inactivas y rechazo de una activación directa. El guardado admite de 1 a 32 referencias distintas y las valida por wiki y proyecto en una consulta. La regresión previa al arreglo falló en la vinculación de una cuenta humana inactiva y en el rechazo antes del bloqueo de escritura. Suite Rust tras el refuerzo: 42/42, contrato focalizado: 7/7. El verificador real sigue pendiente.
+
+## Evidencia controlada de HU2 (T012–T015)
+
+- RED: las dos pruebas Rust recibían 404 sin la ruta de contexto; las dos pruebas nuevas de Insight fallaban porque la conversación nueva no recibía antecedentes.
+- GREEN: `insight_memory_continuity` 2/2, `insight_memory_contract` 7/7 y suite Rust 44/44 (`cargo +stable test --locked --offline --manifest-path backend/Cargo.toml`). Pytest del agente sintético y sus herramientas: 10/10.
+- LLMwiki recuperó una decisión confirmada tras reabrir el mismo archivo SQLite y excluyó otras wikis, clientes, proyectos, supuestos, conflictos y registros con fuentes fuera de ámbito. La lectura autorizada devolvió `preguntas_pendientes: []`; la denegación y el fallo no lo hicieron. El permiso de escritura no concedió lectura ni viceversa.
+- En Insight se usó un transporte simulado: una petición nueva, sin historial, usó el antecedente del ámbito autorizado como dato, sin añadir el contenido guardado a las instrucciones. Vacío, denegación y fallo dieron resultados distintos.
+- No se ejecutó una integración entre procesos ni se conectó SIPI Insight real. Citas verificables en el RFD, persistencia de preguntas y aceptación real (CA5) quedan pendientes.
+
+## Preparar la prueba controlada
+
+- Desde la carpeta principal de SIPI-brain, usar el Rust fijado en `backend/rust-toolchain.toml`; desde el checkout local de Insight, usar el Python declarado para el agente. Usar directorio temporal, SQLite en archivo y un agente/credencial **sintéticos** en el arnés, sin servicios o cuentas reales.
+- Sembrar dos proyectos del mismo cliente, un proyecto homónimo de otro cliente, otra wiki, una pareja de fuentes con sustitución explícita, una contradicción autorizada sin sustitución, una pregunta pendiente y un comprobante sintético de modelo/tokens. Configurar permisos de lectura y escritura por separado.
+- Una vez implementadas las suites de 005, ejecutar estos comandos. Las suites de contrato y continuidad ya cubren HU1 y HU2 en el entorno controlado.
+
+```powershell
+# Desde la raíz de SIPI-brain, con dependencias previamente disponibles.
+Push-Location backend
+cargo test --locked --offline --test insight_memory_contract
+cargo test --locked --offline --test insight_memory_continuity
+cargo test --locked --offline --test wiki_contract --test authorization_regressions --test conflicts
+Pop-Location
+
+# Desde la raíz de SIPI Insight, con el entorno de prueba instalado.
+uv run --offline pytest apps/agents/sipi-insight/tests/test_memoria_llmwiki.py
+```
+
+## Escenarios y resultados esperados
+
+| Criterio | Comprobación | Resultado esperado |
+| --- | --- | --- |
+| CA1–CA2 | Guardar durante un RFD, cerrar la conversación, reabrir el almacén local con el mismo archivo y crear otra conversación sin historial. | El agente propone el guardado sin confirmación manual. Recupera hecho/decisión, cita fuente/revisión y no solicita el antecedente de nuevo. |
+| CA3 | Repetir con otro proyecto, cliente homónimo, otra wiki, permiso revocado y una referencia fuera de ámbito. Comparar estados antes/después de un rechazo. | Cero contenido ajeno, cero escrituras y cero señal de existencia al denegar. Probar para citas y uso: permiso humano concedido para el ámbito, permiso solo para otro proyecto de la misma wiki y nueva solicitud tras revocación. Solo el primer caso permite la lectura. |
+| CA4 | Probar consulta vacía, fallo de consulta y pérdida de respuesta tras guardar; repetir el mismo envío. | Estados distintos y ningún éxito inventado; como máximo un guardado. En HU2, verificar `preguntas_pendientes: []` en una lectura autorizada exitosa, antes de conectar el almacenamiento de preguntas; una denegación o fallo devuelve error, no esa lista. |
+| CA6 | Probar fuente autorizada que identifica la decisión y explicita el cambio con base aún vigente, fuente no autorizada, contradicción sin sustitución explícita y base desactualizada. | Solo una sustitución válida cambia la vigencia. Tras una contradicción autorizada, reabrir el mismo almacén e iniciar una conversación sin historial: la disputa permanece visible, ambas fuentes se conservan y el RFD no presenta la decisión como confirmada. La fuente no autorizada y la base desactualizada no registran disputa ni cambian datos. |
+| CA7 | Guardar una pregunta y abrir una conversación nueva en el mismo ámbito y otra en distinto proyecto. | En HU4, el mismo campo `preguntas_pendientes` contiene la pregunta en el ámbito correcto, no como hecho ni en el otro proyecto. |
+| CA8 | Contrastar una tarea de uso observado con otra de uso incompleto. | Coinciden ámbito, modelo y tokens del comprobante; lo no acreditado figura como «No disponible». |
+
+## Ejecutar el piloto real (CA5)
+
+1. Cerrar PA1: identificar entorno, destino, operación y credencial/canal autorizado explícitamente; comprobar la verificación 003/SC-004 y el permiso separado de lectura/escritura en la wiki y ámbito de la 005. Sin estos insumos no contactar el destino.
+2. Con la instancia real y datos autorizados, ejecutar CA1, CA2 y CA6–CA8. Elegir una ejecución con modelo y total comprobables; comprobar la cita con una persona revisora autorizada. No reutilizar el historial de la primera conversación.
+3. Anotar fecha, entorno, resultado por CA y referencias sanitizadas a los comprobantes, sin secretos, contenido de clientes ni tokens de autenticación. Si algún paso no se ejecutó o solo hubo un doble, CA5 queda pendiente.
+
+## Cierre constitucional separado de CA5
+
+Vincular la evidencia aplicable de intercambio mediado **permitido y denegado** de la 001 ([T038](../001-sipibrain-collective-memory/tasks.md)). Si no está disponible, anotar «Cierre constitucional pendiente». No bloquear las pruebas controladas ni omitir un resultado de CA5 ya obtenido. No implementar ni ejecutar intercambio entre wikis como parte de la 005.
+
+## Piloto aislado de identidad, 2026-11-23
+
+La [guía de la 003](../003-admin-agent-onboarding/quickstart.md#piloto-local-mtls-2026-11-23) registra la evidencia de identidad y sus pendientes formales. Esta sección registra el alcance y las pruebas de memoria de la 005.
+
+El usuario autorizó mTLS en loopback para una copia aislada, sin publicar, compartir secretos ni usar tráfico externo. Con una CA y certificados desechables, el panel de LLMwiki informó «Connection verified.» al comprobar la instancia real de Insight registrada como insight-local. La API rechazó una identidad distinta frente al catálogo y el transporte rechazó la huella incorrecta y la ausencia de certificado de cliente. Puertos efímeros en 127.0.0.1, SQLite temporal, cuenta administrativa temporal y sin acceso a contenido al verificar. El resultado acredita la conexión del piloto, no acceso a memoria. Para la llamada inversa, el ámbito autorizado está limitado a la wiki de insight-local y al cliente/proyecto sintético client-a/project-a con la fuente source-a; se deben comprobar por separado los permisos de lectura y escritura.
+
+### Guardado y conversación nueva sin historial
+
+El piloto del 2026-11-23 ejecutó Insight y LLMwiki en procesos reales en loopback. El puerto de memoria comprueba el certificado cliente por CA y huella; el principal se pasa al verificador Rust por tuberías anónimas y la autorización sigue en SQLite. El modo piloto de Insight se activa explícitamente y exige una CA de operador separada para aceptar pedidos. La ruta normal no cambia. El modelo se ejecutó en Ollama local, sin descargar modelos ni usar un proveedor remoto.
+
+La primera instancia guardó una decisión de 17 minutos. Se detuvo y se levantó otra con tarea distinta: recibió únicamente la solicitud para continuar el RFD, sin el historial ni el valor, recuperó 17 minutos y citó source-a. Se cotejó un único registro/revisión en LLMwiki. Se rechazaron la ausencia de certificado, el certificado de la misma CA con huella distinta, el permiso de lectura revocado y el operador sin certificado. La cuenta, el SQLite y los certificados desechables se destruyeron al finalizar la prueba.
+
+Para reproducir desde la raíz de LLMwiki, se necesita el modelo qwen2.5-coder:1.5b ya cacheado, Python con las dependencias locales de Insight y OpenSSL local. Compilar con cargo +stable build --locked --offline --manifest-path backend/Cargo.toml; definir SIPI_MTLS_TEST_INSIGHT_SRC con la ruta absoluta al directorio src del agente en el repositorio de Insight. Ejecutar python -B tests/test_offline_agent_memory_e2e.py seguido de la ruta del binario. La prueba crea sus propios directorios temporales y detiene los procesos que lanzó. No se acredita la aceptación CA5 completa: este recorrido comprueba únicamente la identidad del piloto y el guardado/continuidad pedidos, no las demás historias de 005.
+
+### Repetición en los repositorios originales
+
+Se aplicaron los cambios acotados del piloto sin hacer commits ni modificar el índice de Git. Las referencias de partida fueron 257346f (LLMwiki) y 749261a (Insight). La compilación y las pruebas se ejecutaron a partir de esos dos árboles de trabajo, con puertos de loopback, un modelo ya cacheado, datos sintéticos y credenciales desechables.
+
+El panel volvió a verificar la conexión y la prueba de memoria rechazó certificados ausentes o no autorizados y una lectura sin permiso. Insight guardó una decisión y otra instancia, con tarea diferente y sin historial, recuperó los 17 minutos y citó source-a. SQLite confirmó una sola revisión: e919581c-b662-439b-9bfa-eae6176e7d0c. Rust: 49 pruebas aprobadas; Insight: 19 aprobadas (un aviso de obsolescencia de Starlette). Estos resultados no amplían el alcance a CA5 completa.
