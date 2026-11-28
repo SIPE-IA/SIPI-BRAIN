@@ -1,6 +1,6 @@
 # Quickstart: validación de la especificación 003
 
-**Estado:** la línea base local se implementó y verificó con datos sintéticos. El cambio de puerto (SC-005) se implementó y verificó con dos puertos sintéticos; la aceptación con agente SIPI real (SC-004) y el cierre constitucional (T025) siguen pendientes. Usar la cadena Rust fijada en `backend/rust-toolchain.toml`, Node compatible con `frontend/package.json` y una base temporal. No sembrar agentes para el escenario de instalación vacía.
+**Estado:** la línea base local se implementó y verificó con datos sintéticos. El cambio de puerto (SC-005) se implementó y verificó con dos puertos sintéticos; la identidad se verificó en el [piloto local mTLS](#piloto-local-mtls-2026-11-23) con Insight real y datos sintéticos. SC-004/T022 quedó verificada para el piloto local sintético. El cierre constitucional T025 sigue pendiente. Usar la cadena Rust fijada en `backend/rust-toolchain.toml`, Node compatible con `frontend/package.json` y una base temporal. No sembrar agentes para el escenario de instalación vacía.
 
 ## Validación local tras implementar
 
@@ -116,7 +116,36 @@ Registrar el puerto mostrado, las versiones aplicadas, los contadores y los resu
 
 Antes de ejecutar, obtener del responsable el contrato compatible, destino actualmente aprobado, método autorizado de comprobación de identidad y autorización explícita para la operación y el canal de autenticación concreto. No descubrir destinos ni reutilizar credenciales ambientales. Con esa aprobación y el adaptador implementado, seleccionar el destino en el panel y ejecutar **Test connection**. Registrar fecha, entorno, referencia del contrato, resultado y evidencia no sensible de que no hubo consultas de contenido ni cambios de permisos.
 
-**Pendiente de evidencia:** sin esos insumos o sin una verificación exitosa desde el panel con un SIPI real, SC-004 queda bloqueado. Los dobles, un puerto accesible y una respuesta HTTP sin identidad comprobada no lo aprueban.
+### Piloto local mTLS (2026-11-23)
+
+#### Registro de autorización y activación (T020)
+
+| Dato | Evidencia no sensible |
+| --- | --- |
+| Autorización y alcance | El solicitante aprobó explícitamente mTLS en loopback para operar con una instancia real de SIPI Insight y datos exclusivamente sintéticos. El [contrato del perfil local](contracts/agent-onboarding.md#perfil-mtls-del-piloto-local) limita la prueba de identidad. No hay autorización para otros destinos. |
+| Destino aprobado | Alias e identidad esperada `insight-local`. El piloto en ejecución usa `127.0.0.1:18482`. El identificador de la versión de aprobación de la entrada es `1`. |
+| Publicación y activación | El procedimiento que se ejecutó escribió el catálogo en el directorio privado de ejecución, fuera del panel. El backend del piloto se configura con `SIPIBRAIN_LOCAL_MTLS_CONFIG` y activa la versión efectiva al cargar el catálogo. Escribir el archivo es publicar; no demuestra activación. Los cambios operativos deben publicarse de forma atómica y confirmarse desde el backend antes de iniciar otra prueba. |
+| Evidencia observada de activación | La lectura pasiva del registro de LLMwiki mostró `Local test catalog activated: version 1` y el catálogo del piloto contiene la versión `1` con el destino y puerto anteriores. La comprobación no cambió el archivo, no reinició procesos ni contactó a Insight. |
+| Responsable y permisos | El solicitante confirmó explícitamente que es el responsable autorizado para publicar el catálogo local del piloto y aprobar la activación de sus versiones. El backend activa la versión aprobada y deja constancia en el registro. La designación se limita al piloto local sintético; no se extiende a otros entornos. |
+
+#### Verificación controlada del contrato (T021)
+
+- **Doble del verificador:** `backend/tests/agent_onboarding_real_contract.rs` pasó 1/1 y las regresiones de conexión Rust pasaron 4/4. Fija los cuatro resultados de la API, el puerto derivado del catálogo, cero invocaciones adicionales por identidad incorrecta o revocación y la ausencia de cambios en registros, fuentes y asignaciones. El doble no abre conexiones.
+- **Transporte TLS real aislado:** `tests/test_local_mtls_identity.py` pasó 1/1 con una instancia de prueba separada, certificados desechables, puertos efímeros y sin invocar el proceso del piloto. Comprobó certificado y huella válidos, huella incorrecta y rechazo al no presentar certificado de cliente.
+- **Excepción de proceso autorizada para T021 (2026-11-23).** El responsable aceptó una comparación retrospectiva; el doble contractual se incorporó después del adaptador. Esta excepción no cambia la regla general de observar RED antes de implementar.
+
+| Control | Base sin el adaptador: `257346f` | Árbol de trabajo actual |
+| --- | --- | --- |
+| Doble contractual Rust `agent_onboarding_real_contract.rs` | **RED:** la misma prueba no compila porque falta `Catalog::local_mtls`. | **GREEN:** 1/1 contractual y 4/4 regresiones de conexión. |
+| Prueba HTTP/TLS, mismo recorrido | **RED de comportamiento:** la API de destinos aprobados devolvió una lista vacía aun con la configuración del piloto suministrada. No se llegó a verificar la conexión. | **GREEN:** la API expuso el destino mTLS; rechazó la identidad incorrecta y verificó la correcta. La prueba de navegador mostró `Connection verified.` |
+
+Para la comparación, se archivó la base local en un directorio temporal y se usaron bases SQLite, certificados y puertos efímeros. El proceso del piloto no intervino ni se reinició. Con T020 cumplida y el RED retrospectivo autorizado, se cierra T021.
+
+#### Resultado de identidad (T022)
+
+- **Alcance autorizado:** SIPI Insight real en loopback, identidad y clave de destino `insight-local`, catálogo aprobado del piloto y canal mTLS con CA desechable y comprobación de huella. Solo datos sintéticos; sin tráfico externo.
+- **Resultado observado:** desde el panel, **Test connection** mostró `Connection verified.` para la identidad aprobada. La prueba rechazó la identidad incorrecta, una huella distinta y la ausencia de certificado cliente. La prueba de conexión se limita a comprobar identidad: no otorga permisos de wiki ni realiza solicitudes de memoria. La [repetición en los repositorios originales](../005-wiki-rfd-insight/quickstart.md#repetición-en-los-repositorios-originales) conserva resultados y alcance.
+- **Resultado de cierre:** T019–T021 están cumplidas y el panel confirmó la identidad de Insight real por mTLS. La prueba no intercambió contenido ni cambió permisos; la regresión contractual comprobó que los datos y asignaciones se conservaron. T022 y SC-004 quedan cerradas para el piloto local sintético. T025 conserva sus controles separados. Un doble o un puerto abierto no sustituyen esta evidencia.
 
 ## Evidencia de cierre constitucional
 
@@ -124,9 +153,17 @@ T025 se completa solo con evidencia aplicable al candidato para todos los contro
 
 | Control | Evidencia esperada | Resultado y referencia |
 | --- | --- | --- |
-| Persistencia y recuperación | Tras reiniciar, recuperar el agente, la wiki y su configuración; comprobar que una fuente o registro de prueba sigue accesible para el usuario asignado. | Pendiente. |
-| Separación | El usuario asignado puede leer la wiki; el usuario no asignado, incluso si es administrador, no puede leer su contenido. | Pendiente. |
-| Trazabilidad | Un registro de prueba conserva origen, agente responsable y contexto. La evidencia no expone secretos ni contenido ajeno. | Pendiente. |
-| Intercambio permitido y denegado | Vincular la evidencia de producto de la 001 cuando se haya ejecutado y sea aplicable al candidato. SC-004 y los dobles no sustituyen esta evidencia. | Bloqueado: [T038 y T052 de la 001](../001-sipibrain-collective-memory/tasks.md) siguen pendientes. |
+| Persistencia y recuperación | Tras reiniciar, recuperar el agente, la wiki y su configuración; comprobar que una fuente o registro de prueba sigue accesible para el usuario asignado. | **Verificado en una instancia aislada.** Se conservaron agente, asociación de la wiki y configuración (destino, identidad y revisión). El usuario asignado abrió el mismo registro y sus referencias tras reiniciar. Véase [Reinicio aislado del candidato](#reinicio-aislado-del-candidato). |
+| Separación | El usuario asignado puede leer la wiki; el usuario no asignado, incluso si es administrador, no puede leer su contenido. | **Evidencia local vinculada.** La suite Rust del candidato [ejecutada en la 005](../005-wiki-rfd-insight/quickstart.md#repetición-en-los-repositorios-originales) incluyó la [regresión de administrador sin asignación](../../backend/tests/authorization_regressions.rs), que verifica la denegación sin asignación y el estado de negocio inalterado. La [prueba de persistencia](../../backend/tests/persistence.rs) confirma la lectura del registro por un usuario asignado. La prueba real de memoria denegó además la lectura sin permiso. No demuestra separación durante un intercambio mediado. |
+| Trazabilidad | Un registro de prueba conserva origen, agente responsable y contexto. La evidencia no expone secretos ni contenido ajeno. | **Evidencia local vinculada.** La [prueba navegador/API de la 001](../001-sipibrain-collective-memory/quickstart.md#6-evidencia) conservó autoría, fuente y revisión. En el [piloto de la 005](../005-wiki-rfd-insight/quickstart.md#repetición-en-los-repositorios-originales), Insight escribió y recuperó la misma decisión de su wiki, en el ámbito sintético autorizado, citando la fuente y con una sola revisión comprobada. Esto acredita trazabilidad del registro probado, no un recibo de intercambio. |
+| Intercambio permitido y denegado | Vincular la evidencia de producto de la 001 cuando se haya ejecutado y sea aplicable al candidato. SC-004 y los dobles no sustituyen esta evidencia. | **Bloqueado.** La [matriz T036](../001-sipibrain-collective-memory/contracts/live-services.md) identifica los contratos y autorizaciones faltantes. T038 y T052 siguen sin prueba real. El éxito de SC-004 o el uso de una sola wiki no sustituye la evidencia de un permiso y una denegación mediados. |
+
+### Reinicio aislado del candidato
+
+**2026-11-23 — PASS de persistencia y recuperación de T025.** Se compiló sin red el árbol local de la 003/005 y se levantaron dos procesos sucesivos de LLMwiki en puertos efímeros de loopback, con la misma base SQLite temporal, un catálogo mTLS separado y datos sintéticos.
+
+1. Antes del reinicio, la API denegó con `404` la lectura de la wiki a un programador sin asignación. Un administrador de prueba lo asignó a `pilot-insight` y guardó la configuración de conexión. El programador creó la fuente y el registro `T025-RFD-001`.
+2. Se detuvo **solo** el backend de prueba y se levantó otro con la misma base. La API devolvió el mismo agente, asociación de la wiki, destino, identidad esperada y revisión, y el mismo registro con su fuente. El programador inició una sesión nueva en Chromium y abrió `T025-RFD-001` desde **My wikis → SIPI Insight**; se mostraron el texto y las referencias de origen.
+3. El destino sintético no recibió conexiones. El piloto que estaba corriendo no intervino ni se reinició; se eliminaron la base y las credenciales desechables al terminar. Este resultado no prueba intercambio mediado y no cierra T025.
 
 Ver [contrato API](contracts/agent-onboarding.md) y [reglas de estado](data-model.md).

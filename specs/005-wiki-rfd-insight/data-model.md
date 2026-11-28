@@ -1,0 +1,20 @@
+# Modelo de datos — memoria persistente de SIPI Insight (005)
+
+| Entidad | Campos / vínculo | Invariante |
+| --- | --- | --- |
+| Principal y concesión de servicio | Agente autenticado, autor técnico no interactivo, wiki asignada, cliente, proyecto, permisos de lectura/escritura vigentes. | Agente y autor se resuelven en servidor. Cliente y proyecto son IDs canónicos relacionados; asignar la wiki no concede acceso a todos sus proyectos. El autor técnico no tiene sesión humana. |
+| Permiso de lectura humana | Persona, wiki, cliente, proyecto, estado de vigencia y responsable que concedió o revocó. | Solo el responsable designado por SIPECOM puede cambiarlo. Verificar sesión, asignación y permiso vigentes antes de resolver citas o uso; una revocación se aplica a la siguiente solicitud. |
+| Tarea Insight | ID estable de ejecución, agente, wiki, cliente y proyecto; modelos efectivamente observados; total de tokens reportado, anulable. | El ID correlaciona el trabajo con su evidencia, no amplía autorización. Uso observado por el host; conteo no negativo, cero solo si fue observado y completo. No se enlazan conversaciones completas. |
+| Antecedente | Registro existente: nota con categoría `verified_fact` o decisión con categoría `decision`; IDs del ámbito, autor, referencias a fuentes comprobables y tarea de origen. | No se guardan hipótesis como antecedente. Escritura solo en el ámbito autorizado para el agente y la tarea. |
+| Revisión y cita | Registro, revisión base y nueva, fuente autorizada para el ámbito que identifica la decisión anterior y explicita el cambio, autor, estado de vigencia; referencia estable a fuente y revisión para el RFD. | Se conservan la revisión anterior y las fuentes de ambas revisiones. Toda apertura verifica el ámbito y autorización de quien la solicita; la cita no concede acceso. |
+| Disputa de decisión | Identificador de decisión y revisión vigente contradicha, cliente/proyecto, referencias a la fuente de esa revisión y a la fuente contradictoria autorizada. | Persiste sin cambiar la revisión vigente. El contexto autorizado la devuelve separada del conocimiento confirmado. Una fuente no autorizada o una base desactualizada no crea ni modifica la disputa. |
+| Pregunta pendiente | ID, tarea, ámbito del proyecto, texto mínimo de la pregunta y procedencia. | No forma parte de los hechos/decisiones confirmados; se recupera en `preguntas_pendientes`. En HU2 este campo devuelve una lista vacía solo cuando la consulta se autoriza y termina con éxito; en HU4 se rellena desde el almacenamiento. |
+| Confirmación de mutación | Principal, operación, identificador de envío y resultado confirmado vinculado. | Reintentar el mismo envío no duplica datos. Reusar el identificador con contenido distinto se rechaza y no altera el estado. |
+
+## Estados y persistencia
+
+- Un antecedente se confirma solo al persistir el registro, su autoría y procedencia en una transacción. Una respuesta perdida no equivale a éxito ni a fallo definitivo; al repetir, conservar el mismo identificador de envío.
+- Una sustitución explícita y comprobable, respaldada por una fuente autorizada para el cliente y proyecto, solo mueve la vigencia si la base identificada sigue vigente. Una contradicción autorizada contra la revisión vigente sin sustitución explícita registra una disputa sin cambiar la vigencia. Una fuente no autorizada o una solicitud con base desactualizada no modifica datos. Preservar historial y reglas de conflictos de la 001; no añadir una nueva interfaz de resolución.
+- Una lista vacía autorizada es distinta de una lectura que falló. En caso de denegación, no distinguir entre una referencia inexistente y una de otro ámbito.
+- El total de tarea queda sin valor si no se puede demostrar completo. La capa de presentación traduce su ausencia a «No disponible»; no suma subtotales solapados.
+- Persistencia: reutilizar registros, fuentes y revisiones existentes; añadir las relaciones de servicio, tareas y preguntas necesarias mediante migración aditiva. No migrar ni clasificar en masa datos históricos.

@@ -89,6 +89,37 @@ cargo test --manifest-path backend/Cargo.toml --test windows_vault -- --ignored
 
 El informe debe acreditar que se ejecutó al menos un caso y qué comprobó; un código cero con cero pruebas no demuestra persistencia. La limpieza solo afecta el fixture ficticio de ese test, nunca credenciales existentes. El wrapper verifica internamente persistencia/buffers sin imprimir valores. Esto no crea endpoints de lectura o borrado de secretos.
 
+### Pruebas controladas de intercambio
+
+La prueba de frontera T032 usa un doble en memoria y el reloj virtual de Tokio. No inicia listeners, abre sockets ni consulta la base del piloto:
+
+```powershell
+cargo +stable test --locked --offline --manifest-path backend/Cargo.toml --test exchange_boundaries
+```
+
+Comprueba conexión e identidad de los dos extremos, decisión de un mediador configurado para la solicitud exacta y una sola recuperación con permiso vigente. El tiempo inicial se toma del llamador de confianza y avanza con el reloj monotónico. Los límites son 3 segundos por comprobación de conexión y 10 segundos para toda la secuencia; un timeout tras iniciar la recuperación se trata como indeterminado, sin reintento. Los destinos están deshabilitados por defecto. Esta frontera no persiste recibos ni construye adaptadores reales.
+
+La prueba local de T033 usa una SQLite temporal y el guardado de US1:
+
+```powershell
+cargo +stable test --locked --offline --manifest-path backend/Cargo.toml --test rfd_retrieval
+```
+
+La lectura exige asignación a la wiki, ID de proyecto e ID de cliente cuando el proyecto lo tiene. Cada RFD conserva su revisión y los metadatos de las fuentes vinculadas de esa wiki y ese proyecto, sin copiar los originales. Una consulta válida sin coincidencias devuelve una lista vacía; una wiki no asignada o un ámbito inválido se rechazan. No acredita transferencia entre agentes.
+
+Los casos de T029/T030 usan datos sintéticos y un doble en memoria; no abren sockets. La interfaz que usa el doble es interna y no presupone rutas ni protocolos de Insight, Estimador o el mediador. La suite normal no activa el perfil experimental de intercambio.
+
+```powershell
+cargo +stable test --locked --offline --manifest-path backend/Cargo.toml --features spec001-exchange-contract --test exchange_contract --test project_scope
+```
+
+- **T029:** permiso con identidades verificadas y decisión válida; rechazo de identidad falsa, destino no configurado, mediador ausente, denegación, vencimiento y ámbito distinto; timeout antes de transferir y estado indeterminado sin reintentar. Los rechazos no entregan registros.
+- **T030:** cuatro RFD individuales en el doble; solo entrega RFD-001/002/003 de Alfa con procedencia y revisión, aunque el origen simulado devuelva RFD-004 de Beta. Proyecto ausente, cliente incoherente y ámbito incorrecto se comprueban por separado. La prueba del guardado local de RFD puede ejecutarse sin el perfil de intercambio.
+- **Resultado histórico (2026-11-23):** el perfil optativo dio RED de compilación (`E0432`, faltaba `sipibrain::integrations`). T031 añadió los modelos, T032 comprobó las fronteras y T033 comprobó la recuperación local con su propia prueba. En ese momento faltaba la orquestación T034.
+- **Resultado local (2026-11-26):** T034 orquesta el flujo interno; las suites de T029/T035 pasaron (6 y 3 casos). Se entrega al llamador de confianza después de escribir un recibo SQLite sin cuerpos de RFD. La migración 0013 separa referencias permitidas y efectivamente entregadas. Si falla la escritura no se liberan registros ni se reintenta; tras una decisión de permiso, el error comunica un resultado indeterminado que no queda persistido. No es prueba de una entrega a un agente real.
+- **Controles sin el perfil optativo:** guardado local de RFD 1/1; regresiones de persistencia y contrato de wiki 8/8. Un proyecto ausente o un cliente explícito incoherente se rechazaron sin cambios de negocio. Estos controles no prueban mediación.
+- **SC-002 real:** bloqueado/no ejecutado; estas pruebas no autorizan contactar servicios ni acreditan aceptación real.
+
 ## 5. Integración real — no reemplazable por mocks
 
 Después de recibir los contratos reales, configurar SIPIBRAIN_LIVE_CONFIG con una ruta aprobada de destinos, protocolos, puertos y referencias de autorización, sin credenciales en texto. Adaptadores deshabilitados por defecto y sin reutilizar sesiones ambientales.
