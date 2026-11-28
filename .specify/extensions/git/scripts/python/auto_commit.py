@@ -11,6 +11,9 @@ Usage: auto_commit.py <event_name>
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -114,81 +117,137 @@ def _parse_auto_commit_config(
     return enabled, commit_msg
 
 
+def _active_scope(root: Path) -> str | None:
+    override = os.environ.get("SPECIFY_FEATURE_DIRECTORY")
+    if override:
+        selected = override
+    else:
+        selection = root / ".specify" / "feature.json"
+        if not selection.is_file():
+            return None
+        data = json.loads(selection.read_text(encoding="utf-8-sig"))
+        selected = data.get("feature_directory") if isinstance(data, dict) else None
+        if selected is None:
+            return None
+
+    if not isinstance(selected, str) or not selected.strip():
+        raise ValueError("Invalid active spec directory.")
+    raw = Path(selected)
+    candidate = raw if raw.is_absolute() else root / raw
+    specs = root / "specs"
+    scope = candidate.resolve()
+    if (candidate.parent != specs or scope != candidate or scope.parent != specs
+            or not scope.is_dir() or not (scope / "spec.md").is_file()
+            or (scope / "spec.md").is_symlink()):
+        raise ValueError("Active spec must be a direct, non-linked specs/<feature> directory with spec.md.")
+    return scope.relative_to(root).as_posix()
+
+
+def _message(config: Path, event: str, scope: str, args, fixed: str, root: Path) -> str:
+    if args.message_file and args.generated_message:
+        raise ValueError("Supply either a message file or a positional message.")
+    style = re.search(r"^commit_style:[ \t]*(.+)$", config.read_text(encoding="utf-8"), re.M)
+    style_name = _strip_quotes(style[1].split(" #", 1)[0]).lower() if style else "fixed"
+    phase, _, action = event.partition("_")
+    label = action.replace("_", " ")
+    if style_name != "conventional":
+        return fixed or f"[Spec Kit] Auto-commit {phase} {label}"
+    if args.message_file:
+        path = args.message_file.resolve(strict=True)
+        if path.is_relative_to(root) or not path.is_file():
+            raise ValueError("Store the commit message in a temporary file outside the repository.")
+        message = path.read_text(encoding="utf-8-sig").strip()
+    else:
+        message = (args.generated_message.strip() if args.generated_message is not None
+                   else f"docs(spec): save {Path(scope).name} {phase} {label}")
+    if not re.fullmatch(r"[a-z][a-z0-9-]*(?:\([^()\r\n]+\))?!?: [^\r\n]+", message):
+        raise ValueError("Expected a single-line Conventional Commit message.")
+    return message
+
+
+def _say(message: str) -> None:
+    print(f"[specify] {message}", file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
-    event_name = argv[0] if argv else ""
-    if not event_name:
-        print(f"Usage: {Path(sys.argv[0]).name} <event_name>", file=sys.stderr)
+    parser = argparse.ArgumentParser(description="Commit only the active Spec Kit feature artifacts.")
+    parser.add_argument("event")
+    parser.add_argument("generated_message", nargs="?")
+    parser.add_argument("--message-file", type=Path)
+    args = parser.parse_args(argv)
+    event = args.event
+    if not re.fullmatch(r"(?:before|after)_[a-z][a-z0-9_]*", event):
+        parser.error("Expected a Spec Kit hook event (before_... or after_...).")
+    if event.endswith("_constitution"):
+        _say("Constitution is repository-wide; skipped spec-only auto-commit.")
+        return 0
+
+    root = _find_project_root(Path(__file__).resolve().parent)
+    program = shutil.which("git")
+    if root is None or program is None:
+        _say("Git repository or executable not found; skipped auto-commit.")
+        return 0
+    if any(os.environ.get(name) for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")):
+        _say("Git path override is present; refusing to change the index.")
         return 1
 
-    script_dir = Path(__file__).resolve().parent
-    repo_root = _find_project_root(script_dir) or Path.cwd()
+    def git(*args: str, data: bytes | None = None, check: bool = True):
+        return subprocess.run([program, "--literal-pathspecs", *args], cwd=root, input=data,
+                              capture_output=True, check=check)
 
-    if shutil.which("git") is None:
-        print("[specify] Warning: Git not found; skipped auto-commit", file=sys.stderr)
-        return 0
+    try:
+        probe = git("rev-parse", "--show-toplevel", check=False)
+        if probe.returncode or Path(os.fsdecode(probe.stdout).strip()).resolve() != root:
+            _say("Not the root of a Git repository; skipped auto-commit.")
+            return 0
+        config = root / ".specify" / "extensions" / "git" / "git-config.yml"
+        enabled, fixed = _parse_auto_commit_config(config, event)
+        if not enabled:
+            return 0
+        scope = _active_scope(root)
+        if not scope:
+            _say("No active spec directory; skipped auto-commit.")
+            return 0
 
-    probe = subprocess.run(
-        ["git", "rev-parse", "--is-inside-work-tree"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-    )
-    if probe.returncode != 0:
-        print(
-            "[specify] Warning: Not a Git repository; skipped auto-commit",
-            file=sys.stderr,
+        git("rev-parse", "--verify", "HEAD")
+        if git("diff", "--cached", "--ita-visible-in-index", "--name-only", "-z", "HEAD", "--", scope).stdout:
+            raise ValueError("Active spec has staged changes; commit them manually or unstage them first.")
+        fresh = git("ls-files", "-z", "--others", "--exclude-standard", "--", scope).stdout
+        tracked = git("diff", "--name-only", "-z", "HEAD", "--", scope).stdout
+        if not (tracked or fresh):
+            _say(f"No changes in {scope}; skipped auto-commit.")
+            return 0
+        message = _message(config, event, scope, args, fixed, root)
+        # Git hooks may stage paths into the temporary commit index created
+        # by --only. Refuse rather than bypass the repository's Git hooks.
+        hooks = Path(os.fsdecode(git(
+            "rev-parse", "--path-format=absolute", "--git-path", "hooks",
+        ).stdout).rstrip("\r\n"))
+        active_hooks = (
+            "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+            "post-index-change", "reference-transaction",
         )
+        if any((hooks / name).is_file() for name in active_hooks):
+            raise ValueError("Repository Git hooks are present; use the project's manual commit workflow.")
+        # --only preserves staged changes elsewhere. Intent-to-add makes only
+        # the selected new files visible to Git's path-limited commit.
+        pathspec = ("--pathspec-from-file=-", "--pathspec-file-nul")
+        try:
+            if fresh:
+                git("add", "--intent-to-add", *pathspec, data=fresh)
+            git("commit", "--only", "-q", "-m", message, "--", scope)
+        except (OSError, subprocess.CalledProcessError):
+            if fresh:
+                git("reset", "-q", "HEAD", *pathspec, data=fresh)
+            raise
+        _say(f"Committed changes in {scope} for {event}.")
         return 0
-
-    config_file = repo_root / ".specify" / "extensions" / "git" / "git-config.yml"
-    if not config_file.is_file():
-        # No config file — auto-commit disabled by default
-        return 0
-
-    enabled, commit_msg = _parse_auto_commit_config(config_file, event_name)
-    if not enabled:
-        return 0
-
-    # Check if there are changes to commit
-    def _quiet(*args: str) -> bool:
-        return (
-            subprocess.run(
-                ["git", *args], cwd=repo_root, capture_output=True, text=True
-            ).returncode
-            == 0
-        )
-
-    untracked = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    if _quiet("diff", "--quiet", "HEAD") and _quiet("diff", "--cached", "--quiet") and not untracked:
-        print(f"[specify] No changes to commit after {event_name}", file=sys.stderr)
-        return 0
-
-    # Derive a human-readable command name from the event
-    # e.g., after_specify -> specify, before_plan -> plan
-    command_name = re.sub(r"^(after_|before_)", "", event_name)
-    phase = "before" if event_name.startswith("before_") else "after"
-
-    if not commit_msg:
-        commit_msg = f"[Spec Kit] Auto-commit {phase} {command_name}"
-
-    steps = [
-        (["git", "add", "."], "git add"),
-        (["git", "commit", "-q", "-m", commit_msg], "git commit"),
-    ]
-    for cmd, label in steps:
-        result = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True)
-        if result.returncode != 0:
-            output = (result.stdout + result.stderr).strip()
-            print(f"[specify] Error: {label} failed: {output}", file=sys.stderr)
-            return 1
-
-    print(f"[OK] Changes committed {phase} {command_name}", file=sys.stderr)
-    return 0
+    except subprocess.CalledProcessError as exc:
+        _say(f"Git failed (exit {exc.returncode}): {os.fsdecode(exc.stderr).strip()}")
+        return 1
+    except (OSError, ValueError, RuntimeError) as exc:
+        _say(str(exc))
+        return 1
 
 
 if __name__ == "__main__":
