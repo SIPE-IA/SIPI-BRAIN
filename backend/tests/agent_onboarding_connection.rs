@@ -378,3 +378,10 @@ mod fixture {
         );
     }
 }
+
+#[test]
+fn loopback_mtls_requires_local_absolute_configuration_paths() {
+    use sipibrain::agent_connection::Catalog;
+    let path = std::path::PathBuf::from("relative-mtls.json");
+    assert!(Catalog::local_mtls(&path).is_err());
+}

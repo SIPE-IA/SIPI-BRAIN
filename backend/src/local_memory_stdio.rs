@@ -1,0 +1,103 @@
+use crate::insight_memory::{VerifiedInsightAgent, router};
+use axum::{
+    body::{Body, to_bytes},
+    http::{Method, Request, Uri, header},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::SqlitePool;
+use std::io::{BufRead, Read, Write};
+use tower::ServiceExt;
+
+const REQUEST_LIMIT: usize = 512 * 1024;
+const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
+const CONTEXT: &str = "/api/agent-memory/v1/context";
+const RECORDS: &str = "/api/agent-memory/v1/records";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    method: String,
+    path: String,
+    body: Value,
+}
+
+/// Accept one request from the private gateway's inherited stdio pipes only.
+pub async fn serve_once(pool: SqlitePool, principal: String) -> Result<(), String> {
+    let valid = principal.len() <= 128
+        && principal
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && principal
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c));
+    if !valid {
+        return Err("Invalid local memory service identity.".to_owned());
+    }
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take((REQUEST_LIMIT + 1) as u64)
+        .read_until(b'\n', &mut bytes)
+        .map_err(|_| "Cannot read local memory request.".to_owned())?;
+    let result = if bytes.len() > REQUEST_LIMIT || bytes.last() != Some(&b'\n') {
+        error(400, "invalid_input")
+    } else if let Ok(envelope) = serde_json::from_slice(&bytes) {
+        dispatch(pool, principal, envelope).await
+    } else {
+        error(400, "invalid_input")
+    };
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, &result)
+        .map_err(|_| "Cannot write local memory response.".to_owned())?;
+    writeln!(out).map_err(|_| "Cannot write local memory response.".to_owned())?;
+    Ok(())
+}
+
+async fn dispatch(pool: SqlitePool, principal: String, input: Envelope) -> Value {
+    let Ok(uri) = input.path.parse::<Uri>() else {
+        return error(400, "invalid_input");
+    };
+    if uri.scheme().is_some() || uri.authority().is_some() || input.path.len() > 2048 {
+        return error(400, "invalid_input");
+    }
+    let (method, target, body) = match (input.method.as_str(), uri.path()) {
+        ("GET", CONTEXT) if input.body.is_null() => {
+            let Some(query) = uri.query() else {
+                return error(400, "invalid_input");
+            };
+            (Method::GET, format!("/context?{query}"), Body::empty())
+        }
+        ("POST", RECORDS) if uri.query().is_none() && input.body.is_object() => (
+            Method::POST,
+            "/records".to_owned(),
+            Body::from(input.body.to_string()),
+        ),
+        _ => return error(404, "not_found"),
+    };
+    let Ok(mut request) = Request::builder()
+        .method(method)
+        .uri(target)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+    else {
+        return error(400, "invalid_input");
+    };
+    request
+        .extensions_mut()
+        .insert(VerifiedInsightAgent(principal));
+    let Ok(response) = router(pool).oneshot(request).await;
+    let (parts, body) = response.into_parts();
+    let Ok(bytes) = to_bytes(body, RESPONSE_LIMIT).await else {
+        return error(500, "internal_error");
+    };
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(body) => json!({"status":parts.status.as_u16(),"body":body}),
+        Err(_) => error(500, "internal_error"),
+    }
+}
+
+fn error(status: u16, code: &str) -> Value {
+    json!({"status":status,"body":{"code":code}})
+}

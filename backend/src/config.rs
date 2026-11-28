@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, path::PathBuf};
+use std::{net::SocketAddr, path::PathBuf, time::Duration};
 pub fn data_dir() -> Result<PathBuf, String> {
     let dir = std::env::var_os("SIPIBRAIN_DATA_DIR")
         .map(PathBuf::from)
@@ -36,4 +36,48 @@ pub fn origin(bind: SocketAddr) -> Result<String, String> {
         );
     }
     Ok(origin)
+}
+
+pub const EXCHANGE_CONNECTION_LIMIT: Duration = Duration::from_secs(3);
+pub const EXCHANGE_TOTAL_LIMIT: Duration = Duration::from_secs(10);
+
+/// Local, explicitly injected fixture configuration. There is no live adapter or
+/// environment/config-file loader at this boundary.
+#[derive(Clone, Copy, Default)]
+pub struct ExchangeConfig<'a> {
+    sources: &'a [(&'a str, &'a str)],
+    recipients: &'a [&'a str],
+    mediator: Option<&'a str>,
+}
+
+impl<'a> ExchangeConfig<'a> {
+    pub fn synthetic(
+        sources: &'a [(&'a str, &'a str)],
+        recipients: &'a [&'a str],
+        mediator: &'a str,
+    ) -> Self {
+        Self {
+            sources,
+            recipients,
+            mediator: Some(mediator),
+        }
+    }
+
+    pub(crate) fn parties(&self, wiki: &str, recipient: &str) -> Option<(&str, &str)> {
+        let mut bindings = self.sources.iter().filter(|(id, _)| *id == wiki);
+        let (_, source) = *bindings.next()?;
+        let mediator = self.mediator?;
+        (bindings.next().is_none()
+            && exchange_id(source)
+            && exchange_id(mediator)
+            && self.recipients.contains(&recipient))
+        .then_some((source, mediator))
+    }
+}
+
+pub(crate) fn exchange_id(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c))
 }

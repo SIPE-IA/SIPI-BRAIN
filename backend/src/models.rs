@@ -329,6 +329,21 @@ pub struct RecordDetail {
     pub review: Option<KnowledgeReview>,
 }
 
+#[derive(Clone, Serialize)]
+pub struct ScopedRfd {
+    pub record: RecordSummary,
+    pub revision: Revision,
+    pub sources: Vec<RfdSourceReference>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct RfdSourceReference {
+    pub source_id: String,
+    pub origin_kind: String,
+    pub origin_ref: String,
+    pub locator: Option<String>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProposalInput {
@@ -459,4 +474,56 @@ pub struct WikiEvent {
     pub action: String,
     pub reference_id: String,
     pub created_at: String,
+}
+
+/// Explicit endpoint metadata. References identify external approvals, never secret values.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentEndpoint {
+    pub agent_id: String,
+    pub destination: String,
+    pub port: u16,
+    pub protocol: String,
+    pub responsible_id: String,
+    pub contract_ref: String,
+    pub authorization_ref: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExchangeDecisionKind {
+    Allowed,
+    Denied,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExchangeReceiptState {
+    Transferred,
+    Denied,
+    Unavailable,
+    Indeterminate,
+}
+
+/// Internal audit output. Receipts are not accepted as requester input.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ExchangeReceipt {
+    pub id: String,
+    pub requester_id: String,
+    pub origin_wiki_id: String,
+    pub recipient_id: String,
+    pub purpose: String,
+    pub project_id: String,
+    pub client_id: Option<String>,
+    pub requested_refs: Vec<String>,
+    pub allowed_refs: Vec<String>,
+    pub decision: ExchangeDecisionKind,
+    pub mediator_id: Option<String>,
+    pub decision_ref: Option<String>,
+    /// Unix timestamps in seconds. A missing decision has no decision times.
+    pub decided_at: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub recorded_at: i64,
+    pub state: ExchangeReceiptState,
 }

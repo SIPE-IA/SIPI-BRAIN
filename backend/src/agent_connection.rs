@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, MutexGuard};
 
 #[derive(Clone, Default)]
-pub struct Catalog(Arc<Mutex<CatalogState>>);
+pub struct Catalog(Arc<Mutex<CatalogState>>, Option<Arc<LocalMtls>>);
 
 #[derive(Default)]
 pub struct CatalogState {
@@ -29,6 +29,25 @@ struct Approval {
     label: String,
     port: u16,
     version: String,
+    #[serde(default)]
+    identity: Option<String>,
+    #[serde(default)]
+    fingerprint: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalMtls {
+    catalog: PathBuf,
+    python: PathBuf,
+    probe: PathBuf,
+    ca: PathBuf,
+    client_cert: PathBuf,
+    client_key: PathBuf,
+}
+
+fn local_file(path: &std::path::Path) -> bool {
+    path.is_absolute() && !path.to_string_lossy().starts_with(r"\\") && path.is_file()
 }
 
 #[derive(Serialize)]
@@ -54,13 +73,61 @@ pub struct TestResult {
 }
 
 impl Catalog {
+    pub fn local_mtls(path: &std::path::Path) -> Result<Self, String> {
+        use std::io::Read;
+        let error = || "Invalid local mTLS configuration.".to_owned();
+        if !local_file(path) {
+            return Err(error());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .map_err(|_| error())?
+            .take(16_385)
+            .read_to_end(&mut bytes)
+            .map_err(|_| error())?;
+        if bytes.len() > 16_384 {
+            return Err(error());
+        }
+        let config: LocalMtls = serde_json::from_slice(&bytes).map_err(|_| error())?;
+        if [
+            &config.catalog,
+            &config.python,
+            &config.probe,
+            &config.ca,
+            &config.client_cert,
+            &config.client_key,
+        ]
+        .iter()
+        .any(|path| !local_file(path))
+        {
+            return Err(error());
+        }
+        let catalog = Self(
+            Arc::new(Mutex::new(CatalogState {
+                path: Some(config.catalog.clone()),
+                ..CatalogState::default()
+            })),
+            Some(Arc::new(config)),
+        );
+        catalog.watch();
+        Ok(catalog)
+    }
+
     #[cfg(feature = "local-connection-fixture")]
     pub fn fixture(path: PathBuf) -> Self {
-        let catalog = Self(Arc::new(Mutex::new(CatalogState {
-            path: Some(path),
-            ..CatalogState::default()
-        })));
-        let state = Arc::downgrade(&catalog.0);
+        let catalog = Self(
+            Arc::new(Mutex::new(CatalogState {
+                path: Some(path),
+                ..CatalogState::default()
+            })),
+            None,
+        );
+        catalog.watch();
+        catalog
+    }
+
+    fn watch(&self) {
+        let state = Arc::downgrade(&self.0);
         tokio::spawn(async move {
             let mut clock = tokio::time::interval(Duration::from_millis(150));
             loop {
@@ -69,7 +136,6 @@ impl Catalog {
                 state.lock().await.refresh().await;
             }
         });
-        catalog
     }
 
     pub async fn lock(&self) -> MutexGuard<'_, CatalogState> {
@@ -101,13 +167,79 @@ impl Catalog {
         agent: &str,
         revision: String,
     ) -> Result<TestResult, ApiError> {
-        let status = tokio::time::timeout(
-            Duration::from_secs(10),
-            self.check(pool, user, agent, &revision),
-        )
+        let status = tokio::time::timeout(Duration::from_secs(10), async {
+            match &self.1 {
+                Some(config) => self.check_mtls(pool, user, agent, &revision, config).await,
+                None => self.check(pool, user, agent, &revision).await,
+            }
+        })
         .await
         .unwrap_or(Ok(ConnectionStatus::NotTestable))?;
         Ok(TestResult { status, revision })
+    }
+
+    async fn check_mtls(
+        &self,
+        pool: &SqlitePool,
+        user: &User,
+        agent: &str,
+        revision: &str,
+        tls: &LocalMtls,
+    ) -> Result<ConnectionStatus, ApiError> {
+        use ConnectionStatus::*;
+        use std::process::Stdio;
+        let mut catalog = self.lock().await;
+        let Some(config) = services::connection_config(pool, user, agent)
+            .await?
+            .filter(|config| config.revision == revision)
+        else {
+            return Ok(NotTestable);
+        };
+        let Some(approval) = catalog.approval(&config.destination_id).await else {
+            return Ok(NotTestable);
+        };
+        let (Some(identity), Some(pin)) = (&approval.0.identity, &approval.0.fingerprint) else {
+            return Ok(NotTestable);
+        };
+        if identity != &config.expected_identity
+            || pin.len() != 64
+            || !pin.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Ok(IdentityUnverified);
+        }
+        // Keep the approval gate until the bounded subprocess has completed its dial.
+        let child = tokio::process::Command::new(&tls.python)
+            .arg("-I")
+            .arg("-B")
+            .arg(&tls.probe)
+            .arg(approval.0.port.to_string())
+            .arg(&tls.ca)
+            .arg(&tls.client_cert)
+            .arg(&tls.client_key)
+            .arg(pin)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn();
+        let mut child = match child {
+            Ok(child) => child,
+            Err(_) => return Ok(NotTestable),
+        };
+        let status = match child.wait().await.ok().and_then(|status| status.code()) {
+            Some(0) => Verified,
+            Some(2) => Unreachable,
+            Some(3) => IdentityUnverified,
+            _ => NotTestable,
+        };
+        if !services::connection_config(pool, user, agent)
+            .await?
+            .is_some_and(|c| c.revision == revision)
+            || catalog.approval(&config.destination_id).await.as_ref() != Some(&approval)
+        {
+            return Ok(NotTestable);
+        }
+        Ok(status)
     }
 
     #[cfg(feature = "local-connection-fixture")]
@@ -133,6 +265,9 @@ impl Catalog {
         let Some(approval) = catalog.approval(&config.destination_id).await else {
             return Ok(NotTestable);
         };
+        if approval.0.identity.is_some() || approval.0.fingerprint.is_some() {
+            return Ok(NotTestable);
+        }
         // Revocation and starting a socket contact share the same gate; never hold it for the identity response.
         let stream = tokio::time::timeout(
             Duration::from_secs(3),
