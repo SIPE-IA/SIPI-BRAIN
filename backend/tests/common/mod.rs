@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod postgres;
+
 use std::path::PathBuf;
 
 use argon2::{Argon2, password_hash::PasswordHasher};
