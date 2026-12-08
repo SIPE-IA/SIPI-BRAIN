@@ -1012,7 +1012,6 @@ pub async fn get_record(
     Ok(result)
 }
 
-#[cfg(feature = "spec001-exchange-contract")]
 pub async fn contribute_as_agent(
     pool: &SqlitePool,
     agent: Option<&crate::integrations::VerifiedAgent>,
@@ -1029,7 +1028,6 @@ pub async fn contribute_as_agent(
     .await
 }
 
-#[cfg(feature = "spec001-exchange-contract")]
 pub async fn agent_records(
     pool: &SqlitePool,
     agent: Option<&crate::integrations::VerifiedAgent>,

@@ -32,7 +32,6 @@ pub fn now() -> String {
 }
 
 /// The caller must authorize the wiki in this same transaction before searching.
-#[cfg(feature = "spec001-exchange-contract")]
 pub(crate) async fn search_records(
     conn: &mut sqlx::SqliteConnection,
     wiki: &str,
