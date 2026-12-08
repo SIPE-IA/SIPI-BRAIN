@@ -55,10 +55,24 @@ impl Fixture {
     }
 
     pub async fn post(&self, payload: Value, mark: impl FnOnce(&mut Request<Body>)) -> Reply {
-        let mut request = Request::post(RECORDS)
-            .header("content-type", "application/json")
-            .body(Body::from(payload.to_string()))
-            .unwrap();
+        self.send("POST", RECORDS, Some(payload), mark).await
+    }
+
+    pub async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Option<Value>,
+        mark: impl FnOnce(&mut Request<Body>),
+    ) -> Reply {
+        let mut builder = Request::builder().method(method).uri(path);
+        let body = if let Some(val) = payload {
+            builder = builder.header("content-type", "application/json");
+            Body::from(val.to_string())
+        } else {
+            Body::empty()
+        };
+        let mut request = builder.body(body).unwrap();
         mark(&mut request);
         let response = self.client.router.clone().oneshot(request).await.unwrap();
         Reply {

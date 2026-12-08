@@ -3,7 +3,7 @@ import type {
   ConnectionDestination, ConnectionResult, ConnectionSummary,
   AssignmentIndex, AssignmentInput, AssignmentResult, CompanyRecordQuery, Conflict,
   GlobalPattern, GlobalPatternCandidate, GlobalPatternCandidateInput,
-  GlobalPublicationDecisionInput, GlobalPublicationDecisionResult, Items, KnowledgeReview,
+  GlobalPublicationDecisionInput, GlobalPublicationDecisionResult, InsightTaskUsage, Items, KnowledgeReview,
   KnowledgeReviewInput, LayerGovernanceRule, LayerKey, LayerRuleInput, LoginInput,
   MaintenanceInput, MemoryMapSnapshot, NexusDetectionConfigInput, NexusDetectionState,
   PrivateExperience, PrivateExperienceInput, ProposalInput, ProposalResult,
@@ -287,5 +287,11 @@ export class ApiClient {
 
   updateLayerRule(layerKey: LayerKey, input: LayerRuleInput): Promise<LayerGovernanceRule> {
     return this.request(`/admin/layer-rules/${encodeURIComponent(layerKey)}`, input)
+  }
+
+  insightTaskUsage(wikiId: string, taskId: string): Promise<InsightTaskUsage> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/insight-tasks/${encodeURIComponent(taskId)}/usage`,
+    )
   }
 }
