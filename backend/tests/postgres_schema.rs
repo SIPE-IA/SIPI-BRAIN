@@ -228,3 +228,122 @@ async fn base_migration_preserves_identity_and_scoped_relationships() {
     );
     fixture.cleanup().unwrap();
 }
+
+#[tokio::test]
+async fn extended_0004_and_cutover_0005_invariants_are_enforced() {
+    let fixture = DisposablePostgres::start().await.unwrap();
+    let pool = fixture.pool();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations/postgres");
+    let migrations = sqlx::migrate::Migrator::new(path.as_path()).await.unwrap();
+    migrations.run(pool).await.unwrap();
+
+    let rule_count: i64 = sqlx::query_scalar("SELECT count(*) FROM layer_governance_rules")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(rule_count, 3);
+
+    sqlx::raw_sql(
+        "
+        BEGIN;
+        INSERT INTO users(id,username,password_hash,role) VALUES
+            ('admin','synthetic-admin','hash','admin'),
+            ('mgr','synthetic-mgr','hash','programmer'),
+            ('usr','synthetic-usr','hash','programmer');
+        INSERT INTO agents(id,name,port,connection_type,nexus_status,source_origin) VALUES
+            ('a1','Agent 1',8081,'a2a','active','sipi_nexus'),
+            ('a2','Agent 2',8082,'cli','active','local_seed');
+        INSERT INTO wikis VALUES ('w1','a1','Wiki 1');
+        INSERT INTO clients VALUES ('c1','Client 1'),('c2','Client 2');
+        INSERT INTO projects VALUES ('p1','Project 1','c1'),('p2','Project 2','c2');
+        INSERT INTO company_permission_managers VALUES ('mgr','2026-01-01T00:00:00Z','ref-1',true);
+        INSERT INTO company_compartments VALUES ('cc1','w1','acme','Acme Corp','2026-01-01T00:00:00Z');
+        INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state,company_id)
+            VALUES ('r1','w1','rfd','RFD 1','p1','c1','rev1',1,'active','acme');
+        INSERT INTO revisions(id,record_id,parent_revision_id,body_markdown,author_id,created_at,epistemic_kind,author_agent_id)
+            VALUES ('rev1','r1',NULL,'Body','usr','2026-01-01T00:00:00Z','decision','a1');
+        INSERT INTO insight_human_project_permissions(user_id,wiki_id,client_id,project_id,granted_by,granted_at)
+            VALUES ('usr','w1','c1','p1','mgr','2026-01-01T00:00:00Z');
+        COMMIT;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // 0015: revision author_agent_id must match wiki owner agent.
+    assert_rejected(
+        pool,
+        "INSERT INTO revisions(id,record_id,parent_revision_id,body_markdown,author_id,created_at,epistemic_kind,author_agent_id)
+         VALUES ('rev2','r1','rev1','Body','usr','2026-01-02T00:00:00Z','decision','a2')",
+        &["23514"],
+    )
+    .await;
+
+    // 0019: record company_id must belong to an existing compartment on the same wiki.
+    assert_rejected(
+        pool,
+        "UPDATE records SET company_id = 'unknown-co' WHERE id = 'r1'",
+        &["23514"],
+    )
+    .await;
+
+    // 0021: human project permission requires designated active manager and matching client/project.
+    assert_rejected(
+        pool,
+        "INSERT INTO insight_human_project_permissions(user_id,wiki_id,client_id,project_id,granted_by,granted_at)
+         VALUES ('admin','w1','c1','p1','usr','2026-01-01T00:00:00Z')",
+        &["23514"],
+    )
+    .await;
+    assert_rejected(
+        pool,
+        "INSERT INTO insight_human_project_permissions(user_id,wiki_id,client_id,project_id,granted_by,granted_at)
+         VALUES ('admin','w1','c1','p2','mgr','2026-01-01T00:00:00Z')",
+        &["23514"],
+    )
+    .await;
+
+    // 0005: cutover state monotonicity, immutability once writes_enabled, and no-delete.
+    let fp = "a".repeat(64);
+    sqlx::query(
+        "INSERT INTO migration_cutover_state
+            (id, transfer_id, state, source_fingerprint, mapping_fingerprint,
+             source_schema_version, target_schema_version, target_database,
+             entity_summary_json, imported_at)
+         VALUES (1, 'tx-1', 'imported', $1, $1, 13, 5, 'sipibrain_test', '{}', '2026-01-01T00:00:00Z')",
+    )
+    .bind(&fp)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_rejected(
+        pool,
+        "UPDATE migration_cutover_state SET state = 'preflight' WHERE id = 1",
+        &["23514"],
+    )
+    .await;
+    assert_rejected(pool, "DELETE FROM migration_cutover_state WHERE id = 1", &["23514"]).await;
+    sqlx::query(
+        "UPDATE migration_cutover_state
+         SET state = 'validated', validated_at = '2026-01-01T00:01:00Z'
+         WHERE id = 1",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE migration_cutover_state
+         SET state = 'writes_enabled', writes_enabled_at = '2026-01-01T00:02:00Z', operator_id = 'op-1'
+         WHERE id = 1",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_rejected(
+        pool,
+        "UPDATE migration_cutover_state SET state = 'validated' WHERE id = 1",
+        &["23514"],
+    )
+    .await;
+    fixture.cleanup().unwrap();
+}
