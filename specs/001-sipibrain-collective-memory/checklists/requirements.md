@@ -29,7 +29,15 @@
 - [x] Feature meets measurable outcomes defined in Success Criteria
 - [x] No implementation details leak into specification
 
-## Notes
+## Validación del cambio de arquitectura — 2026-12-04
+
+- Las tres capas y la frontera de SIPI Nexus están descritas en la 001. FR-014–FR-017 se pueden comprobar con la historia 6 y SC-008–SC-010.
+- Se distinguen permisos, filtros, aprobación manual del piloto y aprobación de publicación global. La revisión de este documento no valida la operación de los servicios.
+- Pendientes para planificación: contrato real de Nexus, responsables de permisos y publicación, y diseño detallado de las tres capas. No se autoriza usar datos reales.
+
+## Notas históricas del piloto — 2026-11-16
+
+Estas notas reflejan el alcance anterior; no sustituyen la definición del 2026-12-04.
 
 - Validación de contenido tras la aclaración del usuario: 13 de 16 ítems cumplidos; no lista para planificación por permisos pendientes. No se han implementado ni ejecutado los escenarios de aceptación: las marcas evalúan la calidad del documento, no prueban el funcionamiento del sistema.
 - Corrección de interpretación: «Memoria colectiva» significa que varios programadores aportan prompts y conocimiento; cada agente conserva su propia LLMwiki. Se corrigieron objetivo, HU2, escenarios, FR-001/FR-002/FR-004/FR-006, entidades, SC-006 y supuestos. La separación por agente no exige una enmienda constitucional; no se modificó la constitución.

@@ -36,5 +36,21 @@ tokio = { version = "1", features = ["test-util"] }
 
 
 [[test]]
+name = "exchange_boundaries"
+required-features = ["spec001-exchange-contract"]
+
+[[test]]
 name = "exchange_contract"
+required-features = ["spec001-exchange-contract"]
+
+[[test]]
+name = "rfd_retrieval"
+required-features = ["spec001-exchange-contract"]
+
+[[test]]
+name = "nexus_exchange"
+required-features = ["spec001-exchange-contract"]
+
+[[test]]
+name = "private_depthwiki"
 required-features = ["spec001-exchange-contract"]

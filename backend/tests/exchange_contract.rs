@@ -4,6 +4,13 @@ mod exchange;
 use exchange::{Double, NOW, alfa, approved_config, four_rfds, unconfigured_destination};
 use sipibrain::{models::ExchangeReceiptState as ExchangeStatus, services::execute_exchange};
 
+use sipibrain::integrations::{
+    ExchangeDecision, ExchangeFailure, ExchangeRequest, ExchangeTransport, RetrievedRfd,
+};
+use sqlx::sqlite::SqlitePoolOptions;
+use std::time::Duration;
+use tokio::sync::oneshot;
+
 #[tokio::test]
 async fn authorized_exchange_retrieves_only_after_identity_and_mediation() {
     let (_db, pool) = exchange::database().await;
@@ -268,4 +275,114 @@ async fn receipt_write_failure_does_not_release_records() {
         .await
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn no_eligible_results_are_not_a_completed_transfer() {
+    let (_dir, pool) = exchange::database().await;
+    let request = alfa();
+    let mut double = Double::allowing(&request);
+    double.records = four_rfds()
+        .into_iter()
+        .filter(|r| r.project_id == "project-beta")
+        .collect();
+    let result = execute_exchange(
+        &pool,
+        &mut double,
+        &approved_config(),
+        Some("estimator"),
+        &request,
+        NOW,
+    )
+    .await
+    .unwrap();
+    assert!(result.records.is_empty());
+    let receipt = result.receipt.unwrap();
+    let row: (String, String) =
+        sqlx::query_as("SELECT state, delivered_refs FROM exchange_receipts WHERE id = ?")
+            .bind(receipt.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row.1, "[]");
+    assert_ne!(
+        result.status,
+        ExchangeStatus::Transferred,
+        "no records survived the scope filter; durable state: {}",
+        row.0
+    );
+}
+
+struct ObservableDouble {
+    inner: Double,
+    fetched: Option<oneshot::Sender<()>>,
+}
+
+impl ExchangeTransport for ObservableDouble {
+    async fn check_connection(&mut self, peer: &str) -> Result<String, ExchangeFailure> {
+        self.inner.check_connection(peer).await
+    }
+
+    async fn authorize_exchange(
+        &mut self,
+        mediator: &str,
+        request: &ExchangeRequest,
+    ) -> Result<ExchangeDecision, ExchangeFailure> {
+        self.inner.authorize_exchange(mediator, request).await
+    }
+
+    async fn retrieve_authorized(
+        &mut self,
+        request: &ExchangeRequest,
+        decision: &ExchangeDecision,
+    ) -> Result<Vec<RetrievedRfd>, ExchangeFailure> {
+        let response = self.inner.retrieve_authorized(request, decision).await;
+        self.fetched.take().unwrap().send(()).unwrap();
+        response
+    }
+}
+
+#[tokio::test]
+async fn decision_must_not_expire_before_first_release_of_records() {
+    let (dir, db) = exchange::database().await;
+    db.close().await;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(dir.path().join("exchange.sqlite"))
+        .foreign_keys(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let hold = pool.acquire().await.unwrap();
+    let request = alfa();
+    let mut inner = Double::allowing(&request);
+    inner.decision.as_mut().unwrap().expires_at = NOW + 1;
+    let (fetched, retrieved) = oneshot::channel();
+    let mut double = ObservableDouble {
+        inner,
+        fetched: Some(fetched),
+    };
+    let config = approved_config();
+    let pending = execute_exchange(
+        &pool,
+        &mut double,
+        &config,
+        Some("estimator"),
+        &request,
+        NOW,
+    );
+    let obstruct_audit = async {
+        retrieved.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1250)).await;
+        drop(hold);
+    };
+    let (result, ()) = tokio::join!(pending, obstruct_audit);
+    let result = result.unwrap();
+    assert!(
+        result.records.is_empty(),
+        "released {} records after the verified permit expired (status {:?})",
+        result.records.len(),
+        result.status
+    );
 }

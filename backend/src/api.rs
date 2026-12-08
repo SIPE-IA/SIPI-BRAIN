@@ -19,6 +19,7 @@ pub struct AppState {
     pub pool: SqlitePool,
     pub origins: Arc<Vec<String>>,
     catalog: Catalog,
+    vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
 }
 
 pub async fn application(
@@ -26,11 +27,33 @@ pub async fn application(
     origin: &str,
     static_dir: &Path,
 ) -> Result<Router, String> {
-    application_with_catalog(pool, origin, static_dir, Catalog::default()).await
+    application_with_catalog_and_vault(pool, origin, static_dir, Catalog::default(), None).await
 }
 
 pub async fn application_with_catalog(
-    pool: SqlitePool, origin: &str, static_dir: &Path, catalog: Catalog,
+    pool: SqlitePool,
+    origin: &str,
+    static_dir: &Path,
+    catalog: Catalog,
+) -> Result<Router, String> {
+    application_with_catalog_and_vault(pool, origin, static_dir, catalog, None).await
+}
+
+pub async fn application_with_vault(
+    pool: SqlitePool,
+    origin: &str,
+    static_dir: &Path,
+    vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
+) -> Result<Router, String> {
+    application_with_catalog_and_vault(pool, origin, static_dir, Catalog::default(), vault).await
+}
+
+pub async fn application_with_catalog_and_vault(
+    pool: SqlitePool,
+    origin: &str,
+    static_dir: &Path,
+    catalog: Catalog,
+    vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
 ) -> Result<Router, String> {
     if !static_dir.is_dir() || !static_dir.join("index.html").is_file() {
         return Err("Static directory must contain index.html.".into());
@@ -55,6 +78,7 @@ pub async fn application_with_catalog(
         pool,
         origins: Arc::new(origins),
         catalog,
+        vault,
     };
     let sessions = SessionManagerLayer::new(store)
         .with_name("sipibrain.sid")
@@ -66,7 +90,25 @@ pub async fn application_with_catalog(
         .route("/session", get(session_state))
         .route("/login", post(login))
         .route("/logout", post(logout))
+        .route("/secrets", post(create_secret))
         .route("/wikis", get(wikis))
+        .route("/memory-map", get(memory_map))
+        .route("/nexus-detection", get(nexus_detection))
+        .route(
+            "/admin/nexus-detection/config",
+            post(configure_nexus_detection),
+        )
+        .route("/admin/nexus-detection/detect", post(detect_nexus_agents))
+        .route("/layer-rules", get(layer_rules))
+        .route("/admin/layer-rules/{layer_key}", post(update_layer_rule))
+        .route(
+            "/wikis/{wiki_id}/companies/{company_id}/records",
+            get(company_records).post(create_company_record),
+        )
+        .route(
+            "/wikis/{wiki_id}/private-experiences",
+            get(private_experiences).post(create_private_experience),
+        )
         .route("/wikis/{wiki_id}/records", get(records).post(create_record))
         .route("/wikis/{wiki_id}/records/{record_id}", get(record))
         .route("/wikis/{wiki_id}/sources", post(create_source))
@@ -94,6 +136,15 @@ pub async fn application_with_catalog(
         .route("/admin/agents/{agent_id}/connection", axum::routing::put(save_connection))
         .route("/admin/agents/{agent_id}/connection/test", post(test_connection))
         .route("/admin/wiki-activity", get(wiki_activity))
+        .route("/global-patterns", get(global_patterns))
+        .route(
+            "/global-patterns/candidates",
+            get(global_pattern_candidates).post(submit_global_pattern_candidate),
+        )
+        .route(
+            "/global-patterns/candidates/{candidate_id}/decision",
+            post(decide_global_pattern_candidate),
+        )
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(state.clone(), protect))
         .layer(sessions)
@@ -450,4 +501,202 @@ async fn events(
 ) -> Result<Json<Items<WikiEvent>>, ApiError> {
     let user = auth::require_user(&state.pool, &session).await?;
     Ok(Json(services::events(&state.pool, &user, &wiki).await?))
+}
+
+async fn create_secret(
+    State(state): State<AppState>,
+    session: Session,
+    payload: Result<Json<SecretInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<SecretCreated>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let result = services::create_secret(&state.pool, &user, state.vault, input(payload)?).await?;
+    Ok((StatusCode::CREATED, Json(result)))
+}
+
+async fn global_patterns(
+    State(state): State<AppState>,
+    session: Session,
+    query: Result<Query<GlobalPatternQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Items<GlobalPattern>>, ApiError> {
+    let _user = auth::require_user(&state.pool, &session).await?;
+    let Query(query) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    Ok(Json(
+        services::query_global_patterns(&state.pool, query).await?,
+    ))
+}
+
+async fn submit_global_pattern_candidate(
+    State(state): State<AppState>,
+    session: Session,
+    payload: Result<Json<GlobalPatternCandidateInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<GlobalPatternCandidate>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(services::submit_global_pattern_candidate(&state.pool, &user, input(payload)?).await?),
+    ))
+}
+
+async fn global_pattern_candidates(
+    State(state): State<AppState>,
+    session: Session,
+    query: Result<Query<GlobalCandidateQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Items<GlobalPatternCandidate>>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let Query(query) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    Ok(Json(
+        services::list_global_pattern_candidates(&state.pool, &user, query).await?,
+    ))
+}
+
+async fn decide_global_pattern_candidate(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(candidate_id): RoutePath<String>,
+    payload: Result<Json<GlobalPublicationDecisionInput>, JsonRejection>,
+) -> Result<Json<GlobalPublicationDecisionResult>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        services::decide_global_pattern_candidate(
+            &state.pool,
+            &user,
+            &candidate_id,
+            input(payload)?,
+        )
+        .await?,
+    ))
+}
+
+async fn memory_map(
+    State(state): State<AppState>,
+    session: Session,
+    query: Result<Query<MemoryMapQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<MemoryMapSnapshot>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let Query(query) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    Ok(Json(
+        services::memory_map(&state.pool, &user, query.include_inactive).await?,
+    ))
+}
+
+async fn nexus_detection(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<NexusDetectionState>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        services::nexus_detection_state(&state.pool, &user).await?,
+    ))
+}
+
+async fn configure_nexus_detection(
+    State(state): State<AppState>,
+    session: Session,
+    payload: Result<Json<NexusDetectionConfigInput>, JsonRejection>,
+) -> Result<Json<NexusDetectionState>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    auth::require_admin(&user)?;
+    Ok(Json(
+        services::configure_and_detect_nexus(&state.pool, &user, input(payload)?).await?,
+    ))
+}
+
+async fn detect_nexus_agents(
+    State(state): State<AppState>,
+    session: Session,
+    payload: Result<Json<serde_json::Value>, JsonRejection>,
+) -> Result<Json<NexusDetectionState>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    auth::require_admin(&user)?;
+    let value = input(payload)?;
+    if value != serde_json::json!({}) {
+        return Err(ApiError(ErrorCode::InvalidInput));
+    }
+    Ok(Json(
+        services::detect_nexus_agents(&state.pool, &user).await?,
+    ))
+}
+
+async fn company_records(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, company_id)): RoutePath<(String, String)>,
+    query: Result<Query<CompanyRecordQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Items<RecordSummary>>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let Query(query) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    Ok(Json(
+        services::list_company_records(&state.pool, &user, &wiki_id, &company_id, query).await?,
+    ))
+}
+
+async fn create_company_record(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, company_id)): RoutePath<(String, String)>,
+    payload: Result<Json<RecordInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<RecordDetail>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            services::create_company_record(
+                &state.pool,
+                &user,
+                &wiki_id,
+                &company_id,
+                input(payload)?,
+            )
+            .await?,
+        ),
+    ))
+}
+
+async fn private_experiences(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(wiki_id): RoutePath<String>,
+    query: Result<Query<UiPrivateExperienceQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Items<PrivateExperience>>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let Query(query) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    Ok(Json(
+        services::list_ui_private_experiences(&state.pool, &user, &wiki_id, query).await?,
+    ))
+}
+
+async fn create_private_experience(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(wiki_id): RoutePath<String>,
+    payload: Result<Json<UiPrivateExperienceInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<PrivateExperience>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            services::create_ui_private_experience(&state.pool, &user, &wiki_id, input(payload)?)
+                .await?,
+        ),
+    ))
+}
+
+async fn layer_rules(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<Items<LayerGovernanceRule>>, ApiError> {
+    let _user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(services::list_layer_rules(&state.pool).await?))
+}
+
+async fn update_layer_rule(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(layer_key): RoutePath<String>,
+    payload: Result<Json<LayerRuleInput>, JsonRejection>,
+) -> Result<Json<LayerGovernanceRule>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        services::update_layer_rule(&state.pool, &user, &layer_key, input(payload)?).await?,
+    ))
 }

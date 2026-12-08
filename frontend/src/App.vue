@@ -2,8 +2,11 @@
 import { onMounted, ref } from 'vue'
 import { ApiClient, errorMessage } from './api'
 import type { LoginInput, SessionState, Wiki } from './types'
-import AssignmentsView from './views/AssignmentsView.vue'
+import GlobalPatternsView from './views/GlobalPatternsView.vue'
 import LoginView from './views/LoginView.vue'
+import MemoryMapView from './views/MemoryMapView.vue'
+import NexusDetectionView from './views/NexusDetectionView.vue'
+import SecretCreateView from './views/SecretCreateView.vue'
 import WikiAdminActivityView from './views/WikiAdminActivityView.vue'
 import WikiAdminCreateView from './views/WikiAdminCreateView.vue'
 import WikiView from './views/WikiView.vue'
@@ -14,8 +17,9 @@ const wikis = ref<Wiki[]>([])
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-const panel = ref<'assignments' | 'create' | 'activity' | null>(null)
+const panel = ref<'nexus' | 'global' | 'secrets' | 'create' | 'activity' | null>(null)
 const selectedWiki = ref<Wiki | null>(null)
+const mapRefreshKey = ref(0)
 
 async function loadWikis() {
   wikis.value = state.value?.user ? (await api.wikis()).items : []
@@ -63,6 +67,32 @@ async function logout() {
   }
 }
 
+async function openWikiById(wikiId: string) {
+  let found = wikis.value.find(wiki => wiki.id === wikiId)
+  if (!found && state.value?.user) {
+    try {
+      await loadWikis()
+      found = wikis.value.find(wiki => wiki.id === wikiId)
+    } catch (cause) {
+      error.value = errorMessage(cause)
+      return
+    }
+  }
+  if (found) {
+    selectedWiki.value = found
+    panel.value = null
+  }
+}
+
+async function handleNexusDetected() {
+  mapRefreshKey.value += 1
+  try {
+    await loadWikis()
+  } catch (cause) {
+    error.value = errorMessage(cause)
+  }
+}
+
 onMounted(initialize)
 </script>
 
@@ -88,24 +118,33 @@ onMounted(initialize)
         <template v-else>
           <nav class="workspace-nav" aria-label="Workspace">
             <button :aria-pressed="!panel && !selectedWiki" @click="panel = null; selectedWiki = null; loadWikis().catch(cause => error = errorMessage(cause))">My wikis</button>
+            <button :aria-pressed="panel === 'global'" @click="panel = 'global'; selectedWiki = null">Global patterns</button>
+            <button :aria-pressed="panel === 'nexus'" @click="panel = 'nexus'; selectedWiki = null">Detectar en SIPI Nexus</button>
+            <button v-if="state.user.role === 'programmer'" :aria-pressed="panel === 'secrets'" @click="panel = 'secrets'; selectedWiki = null">Create local secret</button>
             <template v-if="state.user.role === 'admin'">
-              <button :aria-pressed="panel === 'assignments'" @click="panel = 'assignments'">Manage assignments</button>
-              <button :aria-pressed="panel === 'create'" aria-controls="wiki-admin-create" @click="panel = 'create'">Manage wikis</button>
-              <button :aria-pressed="panel === 'activity'" aria-controls="wiki-admin-activity" @click="panel = 'activity'">Wiki activity</button>
+              <button :aria-pressed="panel === 'create'" aria-controls="wiki-admin-create" @click="panel = 'create'; selectedWiki = null">Manage wikis</button>
+              <button :aria-pressed="panel === 'activity'" aria-controls="wiki-admin-activity" @click="panel = 'activity'; selectedWiki = null">Wiki activity</button>
             </template>
           </nav>
-          <AssignmentsView v-if="panel === 'assignments' && state.user.role === 'admin'" :api="api" />
+          <NexusDetectionView
+            v-if="panel === 'nexus'"
+            :api="api"
+            :user="state.user"
+            @detected="handleNexusDetected"
+          />
+          <SecretCreateView v-else-if="panel === 'secrets' && state.user.role === 'programmer'" :api="api" />
+          <GlobalPatternsView v-else-if="panel === 'global'" :api="api" />
           <WikiAdminCreateView v-else-if="panel === 'create' && state.user.role === 'admin'" :api="api" />
           <WikiAdminActivityView v-else-if="panel === 'activity' && state.user.role === 'admin'" :api="api" />
           <WikiView v-else-if="selectedWiki" :key="selectedWiki.id" :api="api" :wiki="selectedWiki" :user="state.user" />
-          <section v-else aria-labelledby="wiki-heading">
-            <h2 id="wiki-heading" class="view-title">Assigned wikis</h2>
-            <p>You can consult and contribute only to wikis assigned by an administrator.</p>
-            <p v-if="wikis.length === 0" role="status">No wikis assigned.</p>
-            <ul v-else class="wiki-list assigned-list">
-              <li v-for="wiki in wikis" :key="wiki.id"><button @click="selectedWiki = wiki">{{ wiki.name }}</button><small>{{ wiki.id }}</small></li>
-            </ul>
-          </section>
+          <MemoryMapView
+            v-else
+            :key="mapRefreshKey"
+            :api="api"
+            :user="state.user"
+            :fallback-wikis="wikis"
+            @open-wiki="openWikiById"
+          />
         </template>
       </template>
     </main>

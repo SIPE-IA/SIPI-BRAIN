@@ -29,6 +29,9 @@ fn request() -> ExchangeRequest {
 
 fn record(reference: &str, project: &str) -> RetrievedRfd {
     RetrievedRfd {
+        epistemic_kind: sipibrain::models::EpistemicKind::Assumption,
+        state: sipibrain::models::RecordState::Active,
+        review: None,
         reference: reference.into(),
         origin_wiki: "wiki-alfa".into(),
         project_id: project.into(),
@@ -118,17 +121,15 @@ async fn connection_and_mediation_are_distinct_and_return_only_allowed_records()
     let request = request();
     let config = config();
     let mut double = Double::new(&request);
-    drop(
-        check_connection(
-            &mut double,
-            &config,
-            Some("recipient"),
-            &request,
-            Duration::from_secs(NOW),
-        )
-        .await
-        .unwrap(),
-    );
+    check_connection(
+        &mut double,
+        &config,
+        Some("recipient"),
+        &request,
+        Duration::from_secs(NOW),
+    )
+    .await
+    .unwrap();
     assert_eq!(double.calls, ["check:source-agent", "check:recipient"]);
 
     let connected = check_connection(
