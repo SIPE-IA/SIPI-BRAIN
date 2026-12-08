@@ -85,3 +85,19 @@ Para reproducir desde la raíz de LLMwiki, se necesita el modelo qwen2.5-coder:1
 Se aplicaron los cambios acotados del piloto sin hacer commits ni modificar el índice de Git. Las referencias de partida fueron 257346f (LLMwiki) y 749261a (Insight). La compilación y las pruebas se ejecutaron a partir de esos dos árboles de trabajo, con puertos de loopback, un modelo ya cacheado, datos sintéticos y credenciales desechables.
 
 El panel volvió a verificar la conexión y la prueba de memoria rechazó certificados ausentes o no autorizados y una lectura sin permiso. Insight guardó una decisión y otra instancia, con tarea diferente y sin historial, recuperó los 17 minutos y citó source-a. SQLite confirmó una sola revisión: e919581c-b662-439b-9bfa-eae6176e7d0c. Rust: 49 pruebas aprobadas; Insight: 19 aprobadas (un aviso de obsolescencia de Starlette). Estos resultados no amplían el alcance a CA5 completa.
+
+## Evidencia controlada en LLMwiki de HU3, HU4 y HU5 (2026-12-08)
+
+- **Migración aditiva**: `backend/migrations/0021_insight_memory_hu3_hu4.sql` (siguiente numeración libre tras `0020`, sin editar migraciones aplicadas) añade `insight_human_project_permissions`, `insight_pending_questions`, `insight_decision_disputes` e `insight_revision_submissions`.
+- **Rutas implementadas en LLMwiki**:
+  - Servicio (`backend/src/insight_memory.rs` + `local_memory_stdio.rs`): `GET /records/{record_id}` (HU3), `POST /records/{record_id}/revisions` y `POST /pending-questions` (HU4), `PUT /tasks/{task_id}/usage` (HU5), y `GET /context` extendido con `preguntas_pendientes` persistidas y `disputas` separadas de `antecedentes`.
+  - Revisión humana (`backend/src/api.rs` + `frontend/src/components/InsightTaskUsage.vue`): `GET /api/wikis/{wiki_id}/insight-citations/{record_id}` y `GET /api/wikis/{wiki_id}/insight-tasks/{task_id}/usage` con sesión, asignación de wiki y permiso exacto por proyecto (`insight_human_project_permissions`) con denegación uniforme `404`.
+- **Suites ejecutadas y aprobadas (SQLite descartable)**:
+  - `cargo test --manifest-path backend/Cargo.toml --test insight_memory_contract --test insight_memory_continuity --test local_memory_stdio`: **PASS** (`10/10` contrato HU1–HU5, `2/2` continuidad, `2/2` stdio).
+  - `cargo test --manifest-path backend/Cargo.toml --test wiki_contract --test authorization_regressions --test conflicts`: **PASS** (`4/4` wiki_contract, `3/3` authorization_regressions, `2/2` conflicts).
+  - `vue-tsc -p frontend/tsconfig.json --noEmit`: **PASS** (`0` errores).
+  - `vitest run --maxWorkers=2` (desde `frontend/`): **PASS** (`15/15` archivos, `40/40` pruebas; incluye `insight-task-usage.spec.ts` `2/2`).
+  - `vite build frontend`: **PASS** (`59 modules transformed`).
+- **Pendientes fuera de LLMwiki / cierre formal**:
+  - Integración en el repositorio separado `sipe-sipi-insight` (`T017`, `T019`, `T021`, `T024`, `T026`, `T028`).
+  - Verificación independiente de autorización/concurrencia (`T031`), puerta externa formal `PA1` (`T032`–`T033`), aceptación `CA5` completa con SIPI Insight real (`T034`) y cierre constitucional ligado a `001/T038` (`T035`).

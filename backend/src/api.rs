@@ -111,6 +111,14 @@ pub async fn application_with_catalog_and_vault(
         )
         .route("/wikis/{wiki_id}/records", get(records).post(create_record))
         .route("/wikis/{wiki_id}/records/{record_id}", get(record))
+        .route(
+            "/wikis/{wiki_id}/insight-citations/{record_id}",
+            get(insight_citation),
+        )
+        .route(
+            "/wikis/{wiki_id}/insight-tasks/{task_id}/usage",
+            get(insight_task_usage),
+        )
         .route("/wikis/{wiki_id}/sources", post(create_source))
         .route("/wikis/{wiki_id}/sources/{source_id}", get(source))
         .route(
@@ -698,5 +706,28 @@ async fn update_layer_rule(
     let user = auth::require_user(&state.pool, &session).await?;
     Ok(Json(
         services::update_layer_rule(&state.pool, &user, &layer_key, input(payload)?).await?,
+    ))
+}
+
+async fn insight_citation(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, record_id)): RoutePath<(String, String)>,
+) -> Result<Json<crate::insight_memory::InsightCitationDetail>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        crate::insight_memory::human_citation_detail(&state.pool, &user, &wiki_id, &record_id)
+            .await?,
+    ))
+}
+
+async fn insight_task_usage(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, task_id)): RoutePath<(String, String)>,
+) -> Result<Json<crate::insight_memory::InsightTaskUsage>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        crate::insight_memory::human_task_usage(&state.pool, &user, &wiki_id, &task_id).await?,
     ))
 }

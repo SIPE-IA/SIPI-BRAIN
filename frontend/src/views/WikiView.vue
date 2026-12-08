@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { ApiClient, errorMessage } from '../api'
 import type { KnowledgeReview, ProposalResult, RecordDetail, RecordQuery, RecordSummary, Source, User, Wiki } from '../types'
+import InsightTaskUsage from '../components/InsightTaskUsage.vue'
 import RecordEditor from '../components/RecordEditor.vue'
 import ConflictsView from './ConflictsView.vue'
 import KnowledgeReviewView from './KnowledgeReviewView.vue'
@@ -9,7 +10,7 @@ import SearchView from './SearchView.vue'
 import RecordView from './RecordView.vue'
 
 const props = defineProps<{ api: ApiClient; wiki: Wiki; user: User }>()
-const tab = ref<'knowledge' | 'conflicts' | 'maintenance'>('knowledge')
+const tab = ref<'knowledge' | 'conflicts' | 'maintenance' | 'usage'>('knowledge')
 const records = ref<RecordSummary[]>([])
 const filters = ref<RecordQuery>({})
 const selected = ref<RecordDetail | null>(null)
@@ -131,11 +132,13 @@ onMounted(() => refreshIndex(0))
       <button :aria-pressed="tab === 'knowledge'" @click="tab = 'knowledge'">Knowledge</button>
       <button :aria-pressed="tab === 'conflicts'" @click="tab = 'conflicts'">Conflicts</button>
       <button :aria-pressed="tab === 'maintenance'" @click="tab = 'maintenance'">Maintenance & events</button>
+      <button :aria-pressed="tab === 'usage'" @click="tab = 'usage'">Task usage</button>
     </nav>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <ConflictsView v-if="tab === 'conflicts'" :api="api" :wiki-id="wiki.id" :user="user" @resolved="record => { tab = 'knowledge'; saved(record) }" />
     <KnowledgeReviewView v-else-if="tab === 'maintenance'" :api="api" :wiki-id="wiki.id" />
+    <InsightTaskUsage v-else-if="tab === 'usage'" :api="api" :wiki-id="wiki.id" />
     <template v-else>
       <SearchView :records="records" :loading="loading" :offset="offset" :filters="filters"
         @search="search" @page="refreshIndex" @open="openRecord" @create="selected = null; notice = ''" />

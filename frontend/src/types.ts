@@ -335,6 +335,21 @@ export interface CompanyRecordQuery {
   offset?: number
 }
 
+export interface ActiveSelectionCompany {
+  kind: 'llmwiki'
+  wikiId: string
+  companyId: string | null
+}
+
+export interface InsightTaskUsage {
+  task_id: string
+  wiki_id: string
+  client_id: string
+  project_id: string
+  observed_models: string[]
+  total_tokens: number | null
+}
+
 export type ActiveSelection =
   | null
   | { kind: 'llmwiki'; wikiId: string; companyId: string | null }
