@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use sipibrain::{api, auth, config, db, pilot};
+use sipibrain::{api, auth, config, db, pilot, services};
 use std::{
     io::{self, Write},
     net::SocketAddr,
@@ -32,6 +32,20 @@ enum Command {
     CreateUser {
         #[arg(long)]
         username: String,
+    },
+    /// Designate an active user as company permission manager.
+    DesignateCompanyManager {
+        #[arg(long)]
+        username: String,
+        #[arg(long)]
+        designation_ref: String,
+    },
+    /// Designate an active user as global publication approver.
+    DesignateGlobalApprover {
+        #[arg(long)]
+        username: String,
+        #[arg(long)]
+        designation_ref: String,
     },
     /// Serve one local memory request over private process pipes.
     MemoryLocalStdio {
@@ -129,6 +143,38 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .map_err(|_| "User creation rejected; check username and administrator state.")?;
             println!("User created.");
         }
+        Command::DesignateCompanyManager {
+            username,
+            designation_ref,
+        } => {
+            let user_id: Option<String> =
+                sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND active = 1")
+                    .bind(&username)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|_| "Database query failed.")?;
+            let user_id = user_id.ok_or("Active user not found.")?;
+            services::designate_company_permission_manager(&pool, &user_id, &designation_ref)
+                .await
+                .map_err(|_| "Company manager designation rejected.")?;
+            println!("Company permission manager designated.");
+        }
+        Command::DesignateGlobalApprover {
+            username,
+            designation_ref,
+        } => {
+            let user_id: Option<String> =
+                sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND active = 1")
+                    .bind(&username)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|_| "Database query failed.")?;
+            let user_id = user_id.ok_or("Active user not found.")?;
+            services::designate_global_publication_approver(&pool, &user_id, &designation_ref)
+                .await
+                .map_err(|_| "Global approver designation rejected.")?;
+            println!("Global publication approver designated.");
+        }
         Command::Serve { bind, static_dir } => {
             let listener = tokio::net::TcpListener::bind(bind)
                 .await
@@ -161,8 +207,14 @@ async fn run(cli: Cli) -> Result<(), String> {
                 #[cfg(not(feature = "local-connection-fixture"))]
                 sipibrain::agent_connection::Catalog::default()
             };
-            let app =
-                api::application_with_catalog(pool.clone(), &origin, &static_dir, catalog).await?;
+            let app = api::application_with_catalog_and_vault(
+                pool.clone(),
+                &origin,
+                &static_dir,
+                catalog,
+                sipibrain::windows_vault::from_environment(),
+            )
+            .await?;
             eprintln!("Synthetic data only. Local server: {origin}");
             axum::serve(listener, app)
                 .with_graceful_shutdown(async {

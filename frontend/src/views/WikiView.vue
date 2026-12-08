@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ApiClient, errorMessage } from '../api'
-import type { KnowledgeReview, ProposalResult, RecordDetail, RecordSummary, Source, User, Wiki } from '../types'
+import type { KnowledgeReview, ProposalResult, RecordDetail, RecordQuery, RecordSummary, Source, User, Wiki } from '../types'
+import InsightTaskUsage from '../components/InsightTaskUsage.vue'
 import RecordEditor from '../components/RecordEditor.vue'
 import ConflictsView from './ConflictsView.vue'
 import KnowledgeReviewView from './KnowledgeReviewView.vue'
+import SearchView from './SearchView.vue'
+import RecordView from './RecordView.vue'
 
 const props = defineProps<{ api: ApiClient; wiki: Wiki; user: User }>()
-const tab = ref<'knowledge' | 'conflicts' | 'maintenance'>('knowledge')
+const tab = ref<'knowledge' | 'conflicts' | 'maintenance' | 'usage'>('knowledge')
 const records = ref<RecordSummary[]>([])
+const filters = ref<RecordQuery>({})
 const selected = ref<RecordDetail | null>(null)
+const showDetail = ref(true)
 const offset = ref(0)
 const loading = ref(false)
 const error = ref('')
@@ -26,31 +31,47 @@ const relation = ref('related')
 const linkBusy = ref(false)
 
 async function loadIndex() {
-  records.value = (await props.api.records(props.wiki.id, offset.value)).items
+  records.value = (await props.api.records(props.wiki.id, offset.value, filters.value)).items
 }
 
 async function refreshIndex(nextOffset = offset.value) {
   loading.value = true
   error.value = ''
   offset.value = nextOffset
-  try { await loadIndex() } catch (cause) { error.value = errorMessage(cause) } finally { loading.value = false }
+  try { await loadIndex() } catch (cause) { records.value = []; error.value = errorMessage(cause) } finally { loading.value = false }
+}
+
+function search(nextFilters: RecordQuery) {
+  filters.value = nextFilters
+  showDetail.value = false
+  notice.value = ''
+  void refreshIndex(0)
 }
 
 async function openRecord(id: string) {
   loading.value = true
   error.value = ''
   notice.value = ''
-  selected.value = null
-  try { selected.value = await props.api.record(props.wiki.id, id) } catch (cause) { error.value = errorMessage(cause) } finally { loading.value = false }
+  showDetail.value = false
+  if (selected.value?.id !== id) selected.value = null
+  try {
+    selected.value = await props.api.record(props.wiki.id, id)
+    showDetail.value = true
+  } catch (cause) {
+    selected.value = null
+    error.value = errorMessage(cause)
+  } finally { loading.value = false }
 }
 
 async function saved(record: RecordDetail) {
   selected.value = record
+  showDetail.value = true
   notice.value = 'Saved record. Confirmation received after commit.'
   try { await loadIndex() } catch (cause) { error.value = `Saved; index refresh failed. ${errorMessage(cause)}` }
 }
 
 async function proposed(result: ProposalResult) {
+  showDetail.value = true
   notice.value = result.state === 'pending' ? 'Proposal preserved; pending administrator resolution. No final winner.' : 'Saved proposal.'
   if (result.state === 'pending' && selected.value) {
     selected.value = { ...selected.value, state: 'conflicted', generation: result.generation }
@@ -111,53 +132,24 @@ onMounted(() => refreshIndex(0))
       <button :aria-pressed="tab === 'knowledge'" @click="tab = 'knowledge'">Knowledge</button>
       <button :aria-pressed="tab === 'conflicts'" @click="tab = 'conflicts'">Conflicts</button>
       <button :aria-pressed="tab === 'maintenance'" @click="tab = 'maintenance'">Maintenance & events</button>
+      <button :aria-pressed="tab === 'usage'" @click="tab = 'usage'">Task usage</button>
     </nav>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <ConflictsView v-if="tab === 'conflicts'" :api="api" :wiki-id="wiki.id" :user="user" @resolved="record => { tab = 'knowledge'; saved(record) }" />
     <KnowledgeReviewView v-else-if="tab === 'maintenance'" :api="api" :wiki-id="wiki.id" />
+    <InsightTaskUsage v-else-if="tab === 'usage'" :api="api" :wiki-id="wiki.id" />
     <template v-else>
-      <section aria-labelledby="index-heading" :aria-busy="loading">
-        <h3 id="index-heading">Knowledge index</h3>
-        <p v-if="loading" role="status">Loading knowledge…</p>
-        <p v-else-if="records.length === 0">No knowledge on this page.</p>
-        <ul class="record-list"><li v-for="record in records" :key="record.id"><button @click="openRecord(record.id)">{{ record.title }}</button><small>{{ record.kind }} · {{ record.project_id ?? 'No project' }} · {{ record.state }}</small></li></ul>
-        <div class="actions">
-          <button :disabled="loading || offset === 0" @click="refreshIndex(Math.max(0, offset - 50))">Previous page</button>
-          <button :disabled="loading || records.length < 50" @click="refreshIndex(offset + 50)">Next page</button>
-          <button :disabled="loading" @click="refreshIndex()">Refresh index</button>
-          <button :disabled="loading" @click="selected = null; notice = ''">New record</button>
-        </div>
-      </section>
-      <section v-if="selected" aria-labelledby="detail-heading">
-        <h3 id="detail-heading">{{ selected.title }}</h3>
-        <p v-if="selected.state === 'conflicted'" class="warning"><strong>Pending conflict. No final winner.</strong> The following revision is an antecedent, not current final knowledge.</p>
-        <dl class="metadata">
-          <dt>Record / kind</dt><dd>{{ selected.id }} / {{ selected.kind }}</dd>
-          <dt>Project / client</dt><dd>{{ selected.project_id ?? 'No project' }} / {{ selected.client_id ?? 'No external client' }}</dd>
-          <dt>Author / date</dt><dd>{{ selected.revision.author_id }} / {{ selected.revision.created_at }}</dd>
-          <dt>Revision / generation</dt><dd>{{ selected.head_revision_id }} / {{ selected.generation }}</dd>
-          <dt>Knowledge category</dt><dd>{{ selected.revision.epistemic_kind }}</dd>
-        </dl>
-        <pre>{{ selected.revision.body_markdown }}</pre>
-        <h4>Original source references</h4>
-        <p v-if="selected.sources.length === 0">No source references. Verify before reuse.</p>
-        <article v-for="source in selected.sources" :key="source.id" class="source">
-          <strong>{{ source.id }}</strong><small>{{ source.origin_kind }} · {{ source.origin_ref }} · contributor {{ source.contributor_id }} · {{ source.received_at }}</small>
-          <small>Project {{ source.project_id ?? 'not specified' }} · integrity hash {{ source.content_hash }}</small>
-          <pre>{{ source.body }}</pre>
-        </article>
-        <small>Hashes detect content changes; they do not establish the truth or authority of a source.</small>
-        <h4>Related knowledge in this wiki</h4>
-        <p v-if="selected.links.length === 0">No links.</p>
-        <ul><li v-for="link in selected.links" :key="`${link.target_record_id}:${link.relation}`"><button @click="openRecord(link.target_record_id)">{{ link.target_record_id }}</button> · {{ link.relation }}</li></ul>
+      <SearchView :records="records" :loading="loading" :offset="offset" :filters="filters"
+        @search="search" @page="refreshIndex" @open="openRecord" @create="selected = null; notice = ''" />
+      <RecordView v-if="selected && showDetail" :record="selected" @open="openRecord">
         <form name="record-link" @submit.prevent="saveLink">
           <label>Related record ID<input v-model="targetId" name="link-target" required :disabled="linkBusy" /></label>
           <label>Relationship<input v-model="relation" name="link-relation" required :disabled="linkBusy" /></label>
           <button type="submit" :disabled="linkBusy">Add same-wiki link</button>
         </form>
-      </section>
-      <KnowledgeReviewView v-if="selected" :api="api" :wiki-id="wiki.id" :record="selected" @reviewed="reviewed" />
+      </RecordView>
+      <KnowledgeReviewView v-if="selected && showDetail" :api="api" :wiki-id="wiki.id" :record="selected" @reviewed="reviewed" />
       <RecordEditor :key="selected?.id ?? 'new'" :api="api" :wiki-id="wiki.id" :record="selected" @saved="saved" @proposed="proposed" />
       <section aria-labelledby="source-heading" :aria-busy="sourceBusy">
         <h3 id="source-heading">Original sources</h3>

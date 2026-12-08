@@ -13,6 +13,17 @@ const REQUEST_LIMIT: usize = 512 * 1024;
 const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
 const CONTEXT: &str = "/api/agent-memory/v1/context";
 const RECORDS: &str = "/api/agent-memory/v1/records";
+const PENDING_QUESTIONS: &str = "/api/agent-memory/v1/pending-questions";
+const RECORDS_PREFIX: &str = "/api/agent-memory/v1/records/";
+const TASKS_PREFIX: &str = "/api/agent-memory/v1/tasks/";
+
+fn valid_segment(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && !matches!(value, "." | "..")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,11 +80,64 @@ async fn dispatch(pool: SqlitePool, principal: String, input: Envelope) -> Value
             };
             (Method::GET, format!("/context?{query}"), Body::empty())
         }
+        ("GET", path)
+            if input.body.is_null()
+                && path
+                    .strip_prefix(RECORDS_PREFIX)
+                    .is_some_and(valid_segment) =>
+        {
+            let Some(query) = uri.query() else {
+                return error(400, "invalid_input");
+            };
+            let id = path.strip_prefix(RECORDS_PREFIX).unwrap();
+            (Method::GET, format!("/records/{id}?{query}"), Body::empty())
+        }
         ("POST", RECORDS) if uri.query().is_none() && input.body.is_object() => (
             Method::POST,
             "/records".to_owned(),
             Body::from(input.body.to_string()),
         ),
+        ("POST", PENDING_QUESTIONS) if uri.query().is_none() && input.body.is_object() => (
+            Method::POST,
+            "/pending-questions".to_owned(),
+            Body::from(input.body.to_string()),
+        ),
+        ("POST", path)
+            if uri.query().is_none()
+                && input.body.is_object()
+                && path
+                    .strip_prefix(RECORDS_PREFIX)
+                    .and_then(|rest| rest.strip_suffix("/revisions"))
+                    .is_some_and(valid_segment) =>
+        {
+            let id = path
+                .strip_prefix(RECORDS_PREFIX)
+                .and_then(|rest| rest.strip_suffix("/revisions"))
+                .unwrap();
+            (
+                Method::POST,
+                format!("/records/{id}/revisions"),
+                Body::from(input.body.to_string()),
+            )
+        }
+        ("PUT", path)
+            if uri.query().is_none()
+                && input.body.is_object()
+                && path
+                    .strip_prefix(TASKS_PREFIX)
+                    .and_then(|rest| rest.strip_suffix("/usage"))
+                    .is_some_and(valid_segment) =>
+        {
+            let id = path
+                .strip_prefix(TASKS_PREFIX)
+                .and_then(|rest| rest.strip_suffix("/usage"))
+                .unwrap();
+            (
+                Method::PUT,
+                format!("/tasks/{id}/usage"),
+                Body::from(input.body.to_string()),
+            )
+        }
         _ => return error(404, "not_found"),
     };
     let Ok(mut request) = Request::builder()

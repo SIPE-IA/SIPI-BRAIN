@@ -1,10 +1,14 @@
 import type {
   AgentOnboardingItem, AgentRegistration,
   ConnectionDestination, ConnectionResult, ConnectionSummary,
-  AssignmentIndex, AssignmentInput, AssignmentResult, Conflict, Items, KnowledgeReview,
-  KnowledgeReviewInput, LoginInput, MaintenanceInput, ProposalInput, ProposalResult,
-  RecordDetail, RecordInput, RecordLink, RecordSummary, ResolutionInput, SessionState,
-  Source, SourceInput, Wiki, WikiEvent, WikiMaintenance,
+  AssignmentIndex, AssignmentInput, AssignmentResult, CompanyRecordQuery, Conflict,
+  GlobalPattern, GlobalPatternCandidate, GlobalPatternCandidateInput,
+  GlobalPublicationDecisionInput, GlobalPublicationDecisionResult, InsightTaskUsage, Items, KnowledgeReview,
+  KnowledgeReviewInput, LayerGovernanceRule, LayerKey, LayerRuleInput, LoginInput,
+  MaintenanceInput, MemoryMapSnapshot, NexusDetectionConfigInput, NexusDetectionState,
+  PrivateExperience, PrivateExperienceInput, ProposalInput, ProposalResult,
+  RecordDetail, RecordInput, RecordLink, RecordQuery, RecordSummary, ResolutionInput,
+  SecretCreated, SessionState, Source, SourceInput, Wiki, WikiEvent, WikiMaintenance,
   WikiActivitySummary, WikiAdminIndex, WikiAdminItem, WikiCreateInput,
 } from './types'
 
@@ -19,6 +23,9 @@ const errorMessages: Record<string, string> = {
   idempotency_conflict: 'This submission ID was already used for different content.',
   conflict_changed: 'The conflict changed. Reload before deciding.',
   storage_busy: 'Not saved. Storage is busy; your text is retained for retry.',
+  local_vault_unavailable: 'Windows vault is unavailable.',
+  secret_name_unavailable: 'This name is already reserved. No value was overwritten.',
+  creation_indeterminate: 'Creation could not be confirmed. Do not retry this name.',
 }
 
 export class ApiError extends Error {
@@ -84,6 +91,10 @@ export class ApiClient {
     return this.request('/wikis')
   }
 
+  createSecret(name: string, value: string): Promise<SecretCreated> {
+    return this.request('/secrets', { name, value })
+  }
+
   adminWikis(): Promise<WikiAdminIndex> {
     return this.request('/admin/wikis')
   }
@@ -133,9 +144,13 @@ export class ApiClient {
     return this.request('/admin/assignments', input)
   }
 
-  records(wikiId: string, offset = 0): Promise<Items<RecordSummary>> {
-    const pagination = `?offset=${offset}&limit=50`
-    return this.request(`/wikis/${encodeURIComponent(wikiId)}/records${pagination}`)
+  records(wikiId: string, offset = 0, filters: RecordQuery = {}): Promise<Items<RecordSummary>> {
+    const query = new URLSearchParams({ offset: String(offset), limit: '50' })
+    for (const key of ['q', 'agent_id', 'client_id', 'project_id'] as const) {
+      const value = filters[key]
+      if (value) query.set(key, value)
+    }
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/records?${query}`)
   }
 
   record(wikiId: string, recordId: string): Promise<RecordDetail> {
@@ -184,5 +199,99 @@ export class ApiClient {
 
   events(wikiId: string): Promise<Items<WikiEvent>> {
     return this.request(`/wikis/${encodeURIComponent(wikiId)}/events`)
+  }
+
+  globalPatterns(q = ''): Promise<Items<GlobalPattern>> {
+    const query = new URLSearchParams()
+    if (q.trim()) query.set('q', q.trim())
+    const suffix = query.toString() ? `?${query}` : ''
+    return this.request(`/global-patterns${suffix}`)
+  }
+
+  submitGlobalCandidate(input: GlobalPatternCandidateInput): Promise<GlobalPatternCandidate> {
+    return this.request('/global-patterns/candidates', input)
+  }
+
+  globalCandidates(): Promise<Items<GlobalPatternCandidate>> {
+    return this.request('/global-patterns/candidates')
+  }
+
+  decideGlobalCandidate(
+    candidateId: string,
+    input: GlobalPublicationDecisionInput,
+  ): Promise<GlobalPublicationDecisionResult> {
+    return this.request(`/global-patterns/candidates/${encodeURIComponent(candidateId)}/decision`, input)
+  }
+
+  memoryMap(includeInactive = false): Promise<MemoryMapSnapshot> {
+    const suffix = includeInactive ? '?include_inactive=true' : ''
+    return this.request(`/memory-map${suffix}`)
+  }
+
+  nexusDetection(): Promise<NexusDetectionState> {
+    return this.request('/nexus-detection')
+  }
+
+  configureNexusDetection(input: NexusDetectionConfigInput): Promise<NexusDetectionState> {
+    return this.request('/admin/nexus-detection/config', input)
+  }
+
+  detectNexusAgents(): Promise<NexusDetectionState> {
+    return this.request('/admin/nexus-detection/detect', {})
+  }
+
+  companyRecords(
+    wikiId: string,
+    companyId: string,
+    filters: CompanyRecordQuery = {},
+  ): Promise<Items<RecordSummary>> {
+    const query = new URLSearchParams()
+    if (filters.project_id) query.set('project_id', filters.project_id)
+    if (filters.q) query.set('q', filters.q)
+    if (filters.limit !== undefined) query.set('limit', String(filters.limit))
+    if (filters.offset !== undefined) query.set('offset', String(filters.offset))
+    const suffix = query.toString() ? `?${query}` : ''
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/companies/${encodeURIComponent(companyId)}/records${suffix}`,
+    )
+  }
+
+  createCompanyRecord(
+    wikiId: string,
+    companyId: string,
+    input: RecordInput,
+  ): Promise<RecordDetail> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/companies/${encodeURIComponent(companyId)}/records`,
+      input,
+    )
+  }
+
+  privateExperiences(wikiId: string, q = ''): Promise<Items<PrivateExperience>> {
+    const query = new URLSearchParams()
+    if (q.trim()) query.set('q', q.trim())
+    const suffix = query.toString() ? `?${query}` : ''
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/private-experiences${suffix}`)
+  }
+
+  createPrivateExperience(
+    wikiId: string,
+    input: PrivateExperienceInput,
+  ): Promise<PrivateExperience> {
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/private-experiences`, input)
+  }
+
+  layerRules(): Promise<Items<LayerGovernanceRule>> {
+    return this.request('/layer-rules')
+  }
+
+  updateLayerRule(layerKey: LayerKey, input: LayerRuleInput): Promise<LayerGovernanceRule> {
+    return this.request(`/admin/layer-rules/${encodeURIComponent(layerKey)}`, input)
+  }
+
+  insightTaskUsage(wikiId: string, taskId: string): Promise<InsightTaskUsage> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/insight-tasks/${encodeURIComponent(taskId)}/usage`,
+    )
   }
 }
