@@ -1,4 +1,4 @@
-use crate::models::{ApiError, ErrorCode};
+use crate::models::{ApiError, ErrorCode, RecordQuery};
 use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
@@ -29,6 +29,85 @@ pub fn now() -> String {
     time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .expect("UTC timestamp is representable")
+}
+
+/// The caller must authorize the wiki in this same transaction before searching.
+#[cfg(feature = "spec001-exchange-contract")]
+pub(crate) async fn search_records(
+    conn: &mut sqlx::SqliteConnection,
+    wiki: &str,
+    filters: &RecordQuery,
+    limit: u32,
+) -> Result<Vec<sqlx::sqlite::SqliteRow>, sqlx::Error> {
+    sqlx::query(
+        "SELECT r.* FROM records r JOIN wikis w ON w.id = r.wiki_id
+         WHERE r.wiki_id = ?1
+           AND (?2 IS NULL OR w.agent_id = ?2)
+           AND (?3 IS NULL OR r.client_id = ?3)
+           AND (?4 IS NULL OR r.project_id = ?4)
+           AND (?5 IS NULL OR instr(lower(r.title), lower(?5)) > 0 OR EXISTS (
+                 SELECT 1 FROM revisions v WHERE v.record_id = r.id
+                   AND v.id = r.head_revision_id AND instr(lower(v.body_markdown), lower(?5)) > 0
+           ))
+         ORDER BY r.id LIMIT ?6 OFFSET ?7",
+    )
+    .bind(wiki)
+    .bind(filters.agent_id.as_deref())
+    .bind(filters.client_id.as_deref())
+    .bind(filters.project_id.as_deref())
+    .bind(filters.q.as_deref())
+    .bind(limit)
+    .bind(filters.offset.unwrap_or(0))
+    .fetch_all(conn)
+    .await
+}
+
+/// The caller must authorize the wiki in this same transaction before searching.
+/// Excludes company-scoped records when the user lacks an active read permission.
+pub(crate) async fn search_records_for_user(
+    conn: &mut sqlx::SqliteConnection,
+    wiki: &str,
+    user_id: &str,
+    now: i64,
+    filters: &RecordQuery,
+    limit: u32,
+) -> Result<Vec<sqlx::sqlite::SqliteRow>, sqlx::Error> {
+    sqlx::query(
+        "SELECT r.* FROM records r JOIN wikis w ON w.id = r.wiki_id
+         WHERE r.wiki_id = ?1
+           AND (?2 IS NULL OR w.agent_id = ?2)
+           AND (?3 IS NULL OR r.client_id = ?3)
+           AND (?4 IS NULL OR r.project_id = ?4)
+           AND (?5 IS NULL OR instr(lower(r.title), lower(?5)) > 0 OR EXISTS (
+                 SELECT 1 FROM revisions v WHERE v.record_id = r.id
+                   AND v.id = r.head_revision_id AND instr(lower(v.body_markdown), lower(?5)) > 0
+           ))
+           AND (
+             r.company_id IS NULL OR EXISTS (
+               SELECT 1 FROM company_permissions p
+               WHERE p.subject_kind = 'user'
+                 AND p.subject_id = ?8
+                 AND p.wiki_id = r.wiki_id
+                 AND p.company_id = r.company_id
+                 AND p.action = 'read'
+                 AND p.revoked_at IS NULL
+                 AND (p.expires_at IS NULL OR p.expires_at > ?9)
+                 AND (p.project_id IS NULL OR p.project_id = r.project_id)
+             )
+           )
+         ORDER BY r.id LIMIT ?6 OFFSET ?7",
+    )
+    .bind(wiki)
+    .bind(filters.agent_id.as_deref())
+    .bind(filters.client_id.as_deref())
+    .bind(filters.project_id.as_deref())
+    .bind(filters.q.as_deref())
+    .bind(limit)
+    .bind(filters.offset.unwrap_or(0))
+    .bind(user_id)
+    .bind(now)
+    .fetch_all(conn)
+    .await
 }
 
 type WriteFuture<'a, T> =

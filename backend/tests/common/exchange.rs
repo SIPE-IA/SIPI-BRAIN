@@ -51,6 +51,9 @@ pub fn four_rfds() -> Vec<RetrievedRfd> {
                 revision_id: format!("rev-{n:03}"),
                 source_id: format!("source-{n:03}"),
                 body,
+                epistemic_kind: sipibrain::models::EpistemicKind::Assumption,
+                state: sipibrain::models::RecordState::Active,
+                review: None,
             }
         })
         .collect()

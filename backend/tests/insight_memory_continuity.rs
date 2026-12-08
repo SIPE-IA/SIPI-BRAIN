@@ -114,7 +114,7 @@ async fn confirmed_context_persists_after_reopen_and_excludes_other_scopes() {
         ),
     ] {
         let revision = format!("v-{id}");
-        sqlx::query("INSERT INTO records VALUES (?,?,'decision',?,?,?,?,1,?)")
+        sqlx::query("INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES (?,?,'decision',?,?,?,?,1,?)")
             .bind(id)
             .bind(wiki)
             .bind(id)
@@ -125,7 +125,7 @@ async fn confirmed_context_persists_after_reopen_and_excludes_other_scopes() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO revisions VALUES (?,?,NULL,?,'one','2026-11-21',?)")
+        sqlx::query("INSERT INTO revisions(id,record_id,parent_revision_id,body_markdown,author_id,created_at,epistemic_kind) VALUES (?,?,NULL,?,'one','2026-11-21',?)")
             .bind(&revision)
             .bind(id)
             .bind(format!("Synthetic {id}"))
