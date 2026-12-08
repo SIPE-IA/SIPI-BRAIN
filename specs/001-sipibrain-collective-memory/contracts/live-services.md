@@ -1,58 +1,141 @@
-# T036 — Contratos y autorizaciones para el intercambio real
+# Contratos de Servicios Reales — Piloto SIPI-brain (`T036`)
 
-**Estado al 2026-11-26: T036 abierta.** El creador de SIPI Insight confirmó el diseño v1 y autorizó, por el lado de Insight, que LLMwiki entregue **solo RFD-001, RFD-002 y RFD-003 sintéticos de Alfa a SIPI Estimador**, para preparar una estimación y únicamente con permiso válido del mediador. Esta autorización no incluye Beta, datos reales, otros destinatarios ni la reutilización de las credenciales del piloto anterior. No autoriza por sí sola a conectar servicios ni a ejecutar SC-002.
+> Este formulario corresponde a las pruebas reales del piloto anterior (SC-002). No define ni excluye la integración objetivo con SIPI Nexus de [la 001](../spec.md#arquitectura-de-memoria), cuyo contrato sigue pendiente.
 
-## Contrato de intercambio v1
+**Estado**: `PENDIENTE` — borrador para recolección de entradas de responsables.
 
-**Insight es el origen, el mediador decide y LLMwiki entrega.** LLMwiki lee de la wiki de origen; no se añade una API de exportación en Insight ni se reutiliza su API de memoria propia como vía de intercambio. La ruta a continuación es parte del diseño aprobado, no un servicio desplegado. El [contrato interno de intercambio](agent-exchange.md) describe las fronteras de implementación.
+> Nota de referencia en `main` (2026-11-26): en la rama `main`, `contracts/live-services.md` registró que el creador de SIPI Insight aprobó el diseño v1 de intercambio (con LLMwiki leyendo la wiki de origen) y autorizó el alcance sintético `RFD-001`–`RFD-003` de Alfa hacia Estimador únicamente con permiso válido del mediador, manteniendo pendientes los IDs del entorno de prueba y las confirmaciones de Estimador y del mediador. Esta plantilla conserva los campos `PENDIENTE` mientras no se completen esas entradas, la cuenta designada y el mecanismo de entrega diferida definidos el 2026-12-04.
 
-```mermaid
-sequenceDiagram
-    participant E as SIPI Estimador
-    participant L as LLMwiki
-    participant M as Mediador
-    participant I as Wiki de SIPI Insight
+**Alcance**: Piloto local (`loopback`) con datos ficticios (Proyectos Alfa y Beta).
 
-    E->>L: Solicita RFD-001, 002 y 003 de Alfa
-    L->>L: Verifica identidad, propósito y ámbito
-    L->>M: Solicita una decisión para el ámbito exacto
-    M-->>L: Permite con vencimiento o deniega
+**Restricciones**:
+- Este documento **no** contiene valores secretos, tokens ni credenciales reales.
+- No descubre puertos por escaneo ni reutiliza sesiones ambientales.
+- **SIPI Nexus** queda fuera de alcance del recorrido `SC-002` del piloto anterior y no actúa como mediador en esta prueba; la frontera objetivo con SIPI Nexus se documenta aparte en [nexus-context-exchange.md](nexus-context-exchange.md).
+- Mientras los apartados obligatorios permanezcan `PENDIENTE`, los adaptadores reales en `backend/src/integrations.rs` siguen deshabilitados y `T036`–`T038`, `T052` y `SC-002` continúan bloqueados.
 
-    alt Permiso válido y vigente
-        L->>I: Lee solo los RFD autorizados de Alfa
-        I-->>L: RFD con fuente y revisión
-        Note over L,I: RFD-004 de Beta queda fuera
-        L->>L: Guarda el recibo sin copiar el contenido
-        alt Recibo guardado
-            L-->>E: Devuelve los RFD autorizados
-        else Falla el guardado
-            L-->>E: Error, sin entregar RFD
-        end
-    else Permiso denegado, vencido, revocado o ausente
-        L-->>E: No entrega contenido
-    end
+---
+
+## 1. Registro de servicios autorizados (completar por responsables)
+
+### 1.1 SIPI Insight (origen de RFDs)
+
+| Campo | Valor acordado | Estado |
+|---|---|---|
+| Responsable | `<nombre / equipo>` | Pendiente |
+| Identidad esperada (`peer_id`) | `<id-canonico-insight>` | Pendiente |
+| Destino y puerto (`loopback`) | `http://127.0.0.1:<puerto>` | Pendiente |
+| Protocolo y TLS | `<HTTP loopback / mTLS / otro>` | Pendiente |
+| Canal de autenticación (referencia, sin secreto) | `<mecanismo y referencia de credencial local>` | Pendiente |
+| Operación de identidad/salud (`check_connection`) | `<método, ruta y esquema de respuesta autenticada>` | Pendiente |
+| Operación de recuperación (`retrieve_authorized`) | `<método, ruta y esquema de RFDs por project_id/client_id>` | Pendiente |
+| Límites y semántica de reintento | `connect <= 3s, total <= 10s` (ajustable según servicio) | Pendiente |
+| Autorización expresa de prueba | `<sí/no, fecha, alcance Alfa/Beta sintético>` | Pendiente |
+
+### 1.2 SIPI Estimador (solicitante / consumidor en nueva conversación)
+
+| Campo | Valor acordado | Estado |
+|---|---|---|
+| Responsable | `<nombre / equipo>` | Pendiente |
+| Identidad esperada (`peer_id`) | `<id-canonico-estimador>` | Pendiente |
+| Destino y puerto (`loopback`) | `http://127.0.0.1:<puerto>` | Pendiente |
+| Protocolo y TLS | `<HTTP loopback / mTLS / otro>` | Pendiente |
+| Canal de autenticación (referencia, sin secreto) | `<mecanismo y referencia de credencial local>` | Pendiente |
+| Operación de identidad/salud (`check_connection`) | `<método, ruta y esquema de respuesta autenticada>` | Pendiente |
+| Conversación y entrega diferida (`T052`) | `<cómo iniciar una conversación sin historial, verificar su identidad y entregar el resultado en esa misma conversación sin una nueva petición>` | Pendiente |
+| Límites y semántica de reintento | `connect <= 3s, total <= 10s` (ajustable según servicio) | Pendiente |
+| Autorización expresa de prueba | `<sí/no, fecha, alcance Alfa/Beta sintético>` | Pendiente |
+
+### 1.3 Mediador de intercambio (SIPECOM — sin SIPI NEXUS)
+
+| Campo | Valor acordado | Estado |
+|---|---|---|
+| Responsable | `<nombre / equipo SIPECOM>` | Pendiente |
+| Identidad esperada (`expected_mediator`) | `<id-canonico-mediador>` | Pendiente |
+| Destino y puerto (`loopback`) | `http://127.0.0.1:<puerto>` | Pendiente |
+| Protocolo y TLS | `<HTTP loopback / mTLS / otro>` | Pendiente |
+| Canal de autenticación (referencia, sin secreto) | `<mecanismo y referencia de credencial local>` | Pendiente |
+| Operación de decisión (`authorize_exchange`) | `<método, ruta, entrada y salida>` | Pendiente |
+| Mecanismo de verificación de decisión | `<firma Ed25519 / HMAC / verificación directa en servidor>` | Pendiente |
+| Vinculación de ámbito y vigencia | `requester`, `origin_wiki`, `destination`, `purpose`, `project_id`, `client_id`, `allowed_references`, `decided_at`, `expires_at` | Pendiente |
+| Decisión humana desde SIPI-brain | `<referencia no secreta a la única cuenta designada y cómo el mediador verifica y vincula su decisión con la solicitud y conversación originales>` | Pendiente |
+| Caso de denegación comprobable | `<criterio o regla para reproducir rechazo en T038/T052>` | Pendiente |
+| Autorización expresa de prueba | `<sí/no, fecha, alcance Alfa/Beta sintético>` | Pendiente |
+
+---
+
+## 2. Propuesta de contrato mínimo de referencia (opcional)
+
+Si alguno de los servicios aún no cuenta con un contrato HTTP/JSON formal para el piloto local, puede aprobar y adoptar este esquema mínimo, alineado directamente con el trait `ExchangeTransport` de `backend/src/integrations.rs`:
+
+### 2.1 Comprobación de identidad (`check_connection`)
+- **Solicitud**: `GET /identity` (autenticada por el canal acordado; no anónima).
+- **Respuesta `200 OK`**:
+```json
+{
+  "peer_id": "sipi-insight"
+}
+```
+> Un socket abierto o un healthcheck anónimo no acredita identidad ni sustituye la mediación.
+
+### 2.2 Decisión del mediador (`authorize_exchange`)
+- **Solicitud**: `POST /decisions`
+```json
+{
+  "requester": "sipi-estimador",
+  "origin_wiki": "wiki-insight",
+  "destination": "sipi-estimador",
+  "purpose": "Preparar estimacion Proyecto Alfa",
+  "project_id": "project-alfa",
+  "client_id": "client-alfa",
+  "references": ["rfd-001", "rfd-002", "rfd-003"]
+}
+```
+- **Respuesta `200 OK`** (firmada o verificable contra el mediador):
+```json
+{
+  "mediator": "sipecom-mediator",
+  "decision_ref": "dec-2026-0001",
+  "allowed": true,
+  "allowed_references": ["rfd-001", "rfd-002", "rfd-003"],
+  "decided_at": 1796160000,
+  "expires_at": 1796160060,
+  "signature": "<firma-verificable-sin-secretos-en-repo>"
+}
 ```
 
-1. **Solicitud.** Estimador envía `POST /api/exchange/v1/requests` con `request_id`, `origin_wiki_id`, `client_id`, `project_id`, `purpose` y una lista explícita de referencias. LLMwiki obtiene el solicitante del canal autenticado, no del cuerpo. En este piloto Estimador solo puede solicitar para sí mismo.
-2. **Decisión.** El mediador devuelve por un canal autenticado una decisión verificable de permiso o denegación, con `decision_id`, referencias permitidas y vencimiento. La decisión se vincula al solicitante, la wiki de origen, el destinatario, el propósito, el cliente, el proyecto y las referencias exactas de la solicitud. LLMwiki comprueba la vigencia y la revocación antes de liberar datos. Una decisión no verificable o de otro ámbito tampoco permite entrega.
-3. **Respuesta y recibo.** LLMwiki devuelve solo los RFD permitidos, con texto, origen, fuente y revisión. Antes de responder, guarda un recibo con las identidades, el ámbito, el propósito, la decisión, el resultado y las referencias solicitadas, autorizadas y devueltas. No guarda cuerpos de RFD ni secretos en el recibo. Si falla su escritura, no devuelve registros. Un recibo del servidor no confirma la recepción por Estimador: si se pierde la respuesta, el resultado para el destinatario es indeterminado y no se reintenta automáticamente.
+### 2.3 Recuperación autorizada (`retrieve_authorized`)
+- **Solicitud**: `POST /rfds/retrieve` enviando el ámbito solicitado y la decisión verificable del mediador.
+- **Respuesta `200 OK`**: lista de `RetrievedRfd` limitada estrictamente al `project_id` y a `allowed_references` (sin incluir RFD-004 de Beta ni sintetizar contenido ausente):
+```json
+{
+  "items": [
+    {
+      "reference": "rfd-001",
+      "origin_wiki": "wiki-insight",
+      "project_id": "project-alfa",
+      "client_id": "client-alfa",
+      "revision_id": "rev-001",
+      "source_id": "src-001",
+      "body": "<contenido-del-rfd>",
+      "epistemic_kind": "verified_fact",
+      "state": "active",
+      "review": null
+    }
+  ]
+}
+```
 
-## Evidencia disponible y faltantes
+---
 
-| Servicio o rol | Disponible | Falta para SC-002 |
-| --- | --- | --- |
-| SIPI Insight — wiki origen | El creador aprobó el diseño y el alcance limitado indicado arriba. La [003 verificó su identidad](../../003-admin-agent-onboarding/quickstart.md#piloto-local-mtls-2026-11-23) en un piloto local con mTLS y la [005 probó la memoria de su propia wiki](../../005-wiki-rfd-insight/quickstart.md#repetición-en-los-repositorios-originales). Esas pruebas no habilitan el intercambio. | **Pendientes:** IDs de la wiki de Insight, del cliente y del proyecto Alfa en el entorno de prueba. No inferirlos del piloto previo. |
-| SIPI Estimador — solicitante y destinatario | La 001 define el escenario de una conversación nueva; no hay contrato, destino ni identidad de servicio verificados para este recorrido. | Responsable, entorno, destino y puerto aprobados, protocolo y prueba verificable de identidad. Contrato para iniciar una conversación sin historial, emitir la solicitud con ámbito explícito y consumir contenido y procedencia autorizados. Canal y referencia no secreta de la credencial o sesión; permiso explícito para pedir Alfa, recibir solo lo autorizado y observar la denegación. |
-| Mediador — emisor de la decisión | La constitución exige mediación verificable; el [contrato interno](agent-exchange.md) propone su frontera, no acredita un mediador desplegado. | Responsable e instancia disponible; destino, puerto, protocolo, identidad y prueba aprobados. Contrato y mecanismo de verificación de decisiones permitidas/denegadas, vigencia y revocación, y vinculación exacta con solicitante, origen, destinatario, propósito, cliente/proyecto y referencias. Autorización para resolver ambos casos y registrar recibos sanitizados. No tratar una decisión ausente, alterada o vencida como permiso. |
+## 3. Criterios para cerrar `T036` y habilitar `T037`
 
-## Condiciones para levantar el bloqueo
+`T036` solo se marca completada cuando:
+1. Las tres tablas de la sección 1 tienen responsable, contrato real, destino `loopback` y autorización expresa (sin ningún valor secreto escrito en este archivo).
+2. Se confirma que el mediador no depende de SIPI NEXUS, cómo verifica la decisión de la única cuenta designada y cómo probar aprobación, denegación y rechazo de otra cuenta. Se confirma el mecanismo de entrega en la conversación original de Estimador sin repetir la consulta.
+3. Los responsables aprueban ejecutar la prueba real `SC-002` con el conjunto sintético Alfa/Beta (`RFD-001`, `RFD-002`, `RFD-003` de Alfa + nota propia de Estimador, excluyendo `RFD-004` de Beta).
 
-- [ ] Confirmar los IDs del entorno de prueba: wiki de origen, cliente y proyecto Alfa, e identidades verificables de Estimador y del mediador.
-- [ ] Obtener la confirmación de Estimador para solicitar y recibir solo los tres RFD sintéticos de Alfa y ejecutar los casos permitido y denegado.
-- [ ] Obtener la confirmación del mediador, su disponibilidad y la autorización para emitir decisiones verificables de permiso y denegación en ese ámbito.
-
-- Por cada servicio, el responsable debe confirmar por un canal aprobado **entorno y destino**, **operación autorizada**, **identidad esperada**, **contrato verificable** y **referencia no secreta del mecanismo de autenticación**. No copiar contraseñas, cookies, tokens ni claves privadas.
-- Para la sesión de prueba, delimitar datos sintéticos, wikis, cliente/proyecto y referencias. Caso permitido: Estimador recibe únicamente RFD-001/002/003 de Alfa con procedencia. Caso denegado o sin mediador: no sale contenido ajeno o de Beta y se conserva el estado de negocio. Registrar la decisión, el ámbito y el recibo sin secretos. La conversación nueva se demuestra por separado en T052.
-- Hasta tener estas confirmaciones y el prerrequisito T035 cumplido, no cerrar T036 ni iniciar T037–T038. No escanear destinos, reutilizar sesiones ni usar el piloto actual como autorización implícita.
-
-El resultado de esta revisión es documental. No se contactó a los servicios y no se modificaron sus configuraciones.
+Una vez cerrado `T036`:
+- **`T037`**: implementar los adaptadores concretos de `ExchangeTransport` en `backend/src/integrations.rs`.
+- **`T038`**: implementar y ejecutar `backend/tests/live_agents.rs` (puertos + intercambio permitido/denegado).
+- **`T052`**: completar `SC-002` con nueva conversación de Estimador en `backend/tests/live_agents.rs`.
