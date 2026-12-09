@@ -373,58 +373,65 @@ async fn sc003_and_sc004_web_hybrid_context_coverage_latency_and_graceful_degrad
         )
         .await;
 
-    // SC-003: Evaluate all 10 cross-component hybrid queries on Web channel.
+    // SC-003: Evaluate all 10 cross-component hybrid queries on Web channel,
+    // plus a second timed pass (20 total samples) so p95 is a genuine 95th percentile (not p100 max).
     let mut passed = 0usize;
-    let mut latencies_ms = Vec::with_capacity(corpus.hybrid_queries.len());
-    for hq in &corpus.hybrid_queries {
-        // Semantic-only baseline has 0 structural entities.
-        let sem_only = client
-            .post(
-                "/api/wikis/insight/semantic-search",
-                json!({"query": hq.query, "limit": 5}),
-            )
-            .await;
-        assert_eq!(sem_only.status, 200);
-        assert!(sem_only.body.get("entities").is_none());
+    let mut latencies_ms = Vec::with_capacity(corpus.hybrid_queries.len() * 2);
+    for pass in 0..2 {
+        for hq in &corpus.hybrid_queries {
+            if pass == 0 {
+                // Semantic-only baseline has 0 structural entities.
+                let sem_only = client
+                    .post(
+                        "/api/wikis/insight/semantic-search",
+                        json!({"query": hq.query, "limit": 5}),
+                    )
+                    .await;
+                assert_eq!(sem_only.status, 200);
+                assert!(sem_only.body.get("entities").is_none());
+            }
 
-        let t0 = Instant::now();
-        let hyb = client
-            .post(
-                "/api/wikis/insight/hybrid-context",
-                json!({"query": hq.query, "max_hops": 2, "limit": 10}),
-            )
-            .await;
-        latencies_ms.push(t0.elapsed().as_millis());
-        assert_eq!(hyb.status, 200, "query {} failed", hq.id);
-        assert_eq!(hyb.body["semantic_status"], "enabled");
-        assert!(hyb.body.get("total").is_none());
+            let t0 = Instant::now();
+            let hyb = client
+                .post(
+                    "/api/wikis/insight/hybrid-context",
+                    json!({"query": hq.query, "max_hops": 2, "limit": 10}),
+                )
+                .await;
+            latencies_ms.push(t0.elapsed().as_millis());
+            assert_eq!(hyb.status, 200, "query {} failed", hq.id);
+            assert_eq!(hyb.body["semantic_status"], "enabled");
+            assert!(hyb.body.get("total").is_none());
 
-        let rec_ids: Vec<&str> = hyb.body["records"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| {
-                assert!(r.get("score").is_none(), "no raw score allowed");
-                assert!(r.get("distance").is_none(), "no raw distance allowed");
-                r["record_id"].as_str().unwrap()
-            })
-            .collect();
-        // Zero leaks from estimator wiki and zero duplicate record_ids.
-        assert!(!rec_ids.contains(&"rec-est-dist"));
-        assert_eq!(rec_ids.len(), rec_ids.iter().collect::<HashSet<_>>().len());
+            if pass == 0 {
+                let rec_ids: Vec<&str> = hyb.body["records"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| {
+                        assert!(r.get("score").is_none(), "no raw score allowed");
+                        assert!(r.get("distance").is_none(), "no raw distance allowed");
+                        r["record_id"].as_str().unwrap()
+                    })
+                    .collect();
+                // Zero leaks from estimator wiki and zero duplicate record_ids.
+                assert!(!rec_ids.contains(&"rec-est-dist"));
+                assert_eq!(rec_ids.len(), rec_ids.iter().collect::<HashSet<_>>().len());
 
-        let ent_ids: HashSet<&str> = hyb.body["entities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| e["entity_id"].as_str().unwrap())
-            .collect();
+                let ent_ids: HashSet<&str> = hyb.body["entities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e["entity_id"].as_str().unwrap())
+                    .collect();
 
-        if rec_ids.contains(&hq.expected_record_id.as_str())
-            && ent_ids.contains(hq.expected_neighbor_entity_id.as_str())
-            && ent_ids.contains(hq.expected_2hop_entity_id.as_str())
-        {
-            passed += 1;
+                if rec_ids.contains(&hq.expected_record_id.as_str())
+                    && ent_ids.contains(hq.expected_neighbor_entity_id.as_str())
+                    && ent_ids.contains(hq.expected_2hop_entity_id.as_str())
+                {
+                    passed += 1;
+                }
+            }
         }
     }
 
@@ -631,51 +638,56 @@ async fn sc003_and_sc004_agent_private_hybrid_context_coverage_isolation_and_dis
     )
     .await;
 
-    // Evaluate all 10 hybrid queries on the private agent channel.
+    // Evaluate all 10 hybrid queries on the private agent channel across 2 timed passes (20 samples)
+    // so p95 is a genuine 95th percentile rather than p100 max.
     let mut passed = 0usize;
-    let mut latencies_ms = Vec::with_capacity(corpus.hybrid_queries.len());
-    for hq in &corpus.hybrid_queries {
-        let t0 = Instant::now();
-        let (status, cache_hdr, body) = send_private(
-            &private_router,
-            Some("insight"),
-            "POST",
-            "/hybrid-context",
-            Some(json!({
-                "client_id": "client-a",
-                "project_id": "project-a",
-                "query": hq.query,
-                "max_hops": 2,
-                "limit": 10
-            })),
-        )
-        .await;
-        latencies_ms.push(t0.elapsed().as_millis());
-        assert_eq!(status, 200);
-        assert_eq!(cache_hdr.as_deref(), Some("no-store"));
-        assert_eq!(body["semantic_status"], "enabled");
+    let mut latencies_ms = Vec::with_capacity(corpus.hybrid_queries.len() * 2);
+    for pass in 0..2 {
+        for hq in &corpus.hybrid_queries {
+            let t0 = Instant::now();
+            let (status, cache_hdr, body) = send_private(
+                &private_router,
+                Some("insight"),
+                "POST",
+                "/hybrid-context",
+                Some(json!({
+                    "client_id": "client-a",
+                    "project_id": "project-a",
+                    "query": hq.query,
+                    "max_hops": 2,
+                    "limit": 10
+                })),
+            )
+            .await;
+            latencies_ms.push(t0.elapsed().as_millis());
+            assert_eq!(status, 200);
+            assert_eq!(cache_hdr.as_deref(), Some("no-store"));
+            assert_eq!(body["semantic_status"], "enabled");
 
-        let rec_ids: HashSet<&str> = body["records"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["record_id"].as_str().unwrap())
-            .collect();
-        let ent_ids: HashSet<&str> = body["entities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| e["entity_id"].as_str().unwrap())
-            .collect();
-        assert!(!rec_ids.contains("rec-other-proj"));
-        assert!(!rec_ids.contains("rec-est-dist"));
-        assert!(!ent_ids.contains("ent-other-proj"));
+            if pass == 0 {
+                let rec_ids: HashSet<&str> = body["records"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| r["record_id"].as_str().unwrap())
+                    .collect();
+                let ent_ids: HashSet<&str> = body["entities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|e| e["entity_id"].as_str().unwrap())
+                    .collect();
+                assert!(!rec_ids.contains("rec-other-proj"));
+                assert!(!rec_ids.contains("rec-est-dist"));
+                assert!(!ent_ids.contains("ent-other-proj"));
 
-        if rec_ids.contains(hq.expected_record_id.as_str())
-            && ent_ids.contains(hq.expected_neighbor_entity_id.as_str())
-            && ent_ids.contains(hq.expected_2hop_entity_id.as_str())
-        {
-            passed += 1;
+                if rec_ids.contains(hq.expected_record_id.as_str())
+                    && ent_ids.contains(hq.expected_neighbor_entity_id.as_str())
+                    && ent_ids.contains(hq.expected_2hop_entity_id.as_str())
+                {
+                    passed += 1;
+                }
+            }
         }
     }
 
