@@ -194,11 +194,21 @@ impl DisposablePostgres {
         with_pgvector: bool,
     ) -> Result<(String, String, String), String> {
         let db_name = format!("sipi_t_{}", uuid::Uuid::new_v4().simple());
-        let provision = self.provision_pool();
-        sqlx::query(&format!("CREATE DATABASE \"{db_name}\""))
-            .execute(provision)
+        // Connect on the caller's live Tokio runtime so concurrent #[tokio::test] runtimes
+        // never reuse a pool owned by an earlier test's shut-down runtime.
+        let provision = self
+            .connect_db(
+                "sipibrain_test_provision",
+                &self.provision_pw,
+                "sipibrain_test",
+            )
+            .await?;
+        let create_res = sqlx::query(&format!("CREATE DATABASE \"{db_name}\""))
+            .execute(&provision)
             .await
-            .map_err(|e| format!("Failed creating isolated test DB: {e}"))?;
+            .map_err(|e| format!("Failed creating isolated test DB: {e}"));
+        provision.close().await;
+        create_res?;
 
         let db_prov = self
             .connect_db("sipibrain_test_provision", &self.provision_pw, &db_name)
