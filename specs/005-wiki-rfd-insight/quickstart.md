@@ -132,3 +132,20 @@ Completadas en `C:\Users\kfernandez\projects\sipe-sipi-insight\apps\agents\sipi-
 - **HU4 (`T021`, `T024`)**: `application/tools.py`, `application/agent.py` e `infrastructure/llmwiki/__init__.py` incorporan `context_bundle()`, `record_citation()`, `update_revision()` (`POST /records/{id}/revisions`) y `save_pending_question()` (`POST /pending-questions`), manteniendo las preguntas pendientes y las decisiones en disputa (con fuentes originales y contradictorias) estrictamente separadas de los hechos confirmados.
 - **HU5 (`T026`, `T028`)**: `infrastructure/llm_cli/__init__.py` (`UsageEvidence`, `extract_cli_usage`, `aggregate_usage`, `ClaudeBrain.last_usage`), `infrastructure/llmwiki/__init__.py` (`record_usage`) e `infrastructure/api/__init__.py` correlacionan modelos efectivamente observados y tokens no solapados exclusivamente desde el host (sin exponer `PUT /tasks/{task_id}/usage` como herramienta del modelo, sin tomar el modelo solicitado como observado y dejando `total_tokens = None` ante captura ausente o parcial).
 - **Pendientes restantes de la 005 (`4/35`)**: puerta externa formal `PA1` (`T032`–`T033`), aceptación `CA5` completa con SIPI Insight real (`T034`) y cierre constitucional dependiente de `001/T038` (`T035`).
+
+
+## Sonda E2E en loopback sobre PostgreSQL 18 + mTLS (CA1–CA4, CA6–CA8 — 2026-12-09)
+
+Se amplió `scripts/local_memory_mtls.py` con las rutas privadas HU3–HU5 (`GET /records/{id}`, `POST /records/{id}/revisions`, `POST /pending-questions`, `PUT /tasks/{task_id}/usage` + `do_PUT`) y se actualizó `tests/test_offline_agent_memory_e2e.py` a **PostgreSQL 18 + `pgvector` 0.8.7** descartable (sin SQLite).
+
+- **Ejecución real en loopback (`11 s`, `PASS`, `0` contenedores residuales):**
+  - Procesos reales: PostgreSQL 18 + `pgvector` 0.8.7 descartable → `backend/target/debug/sipibrain.exe` (`init-db` + `memory-local-stdio`) → `scripts/local_memory_mtls.py` (CA y certificados OpenSSL desechables con pinning SHA-256) → `sipe-sipi-insight` (`LocalMemory`, `api.create_app`, `run_controlled`, `extract_cli_usage`).
+  - **Controles verificados en vivo**:
+    - **mTLS**: rechazo de certificado ausente y de certificado no aprobado de la misma CA (`403 unverified_client`).
+    - **CA1 + CA4**: guardado con `source-a` + reintento idempotente (`1` registro en PostgreSQL: `f62474f2-7b44-4852-bf1f-1d8e0433e0e4`, revisión `1c98e133-43f5-4517-bb75-e4e72b1a030f`).
+    - **CA2**: conversación nueva sin historial recupera la decisión, propaga `record_id`, `revision_id` y `source-a` en el RFD y consulta el historial completo en `GET /records/{id}`.
+    - **CA6**: sustitución explícita con `source-b` avanza vigencia a `b98b22d3-f1ea-4a72-a430-757ff4b19cb9` conservando la revisión previa; contradicción sin sustitución (`source-c`) registra disputa (`dispute_recorded`) y en conversación nueva excluye la decisión de `antecedentes` y la muestra aparte en `disputas` con `source-b` y `source-c`; fuente ajena (`source-other`) y base obsoleta son rechazadas (`revision_rejected`) sin alterar datos.
+    - **CA7**: pregunta pendiente guardada vía `POST /pending-questions` reaparece separada en `preguntas_pendientes` dentro de `project-a` y nunca en `project-other`.
+    - **CA8**: envío de uso únicamente desde el host (`PUT /tasks/{id}/usage`): `task-ca5-2` persiste `["claude-sonnet-4-5"]|170` y `task-ca5-3` (captura parcial) persiste `["claude-haiku-4-5"]|NULL` (nunca `0`).
+    - **CA3**: `project-other` recibe contexto vacío y la revocación inmediata de `can_read = false` deniega la siguiente consulta con `403`.
+- **Alcance honesto:** esta sonda valida toda la cadena real de transporte mTLS, `sipibrain.exe`, PostgreSQL 18 y cliente `sipe-sipi-insight` en loopback con datos sintéticos; **`T032`–`T035` (puerta formal `PA1`, prueba con LLM/revisor humano en entorno autorizado y cierre constitucional ligado a `001/T038`) siguen declaradas pendientes.**

@@ -14,11 +14,15 @@ import subprocess
 
 CONTEXT = "/api/agent-memory/v1/context"
 RECORDS = "/api/agent-memory/v1/records"
+PENDING_QUESTIONS = "/api/agent-memory/v1/pending-questions"
 SEMANTIC_SEARCH = "/api/agent-memory/v1/semantic-search"
 HYBRID_CONTEXT = "/api/agent-memory/v1/hybrid-context"
 GRAPH_ENTITIES = "/api/agent-memory/v1/graph/entities"
 GRAPH_EDGES = "/api/agent-memory/v1/graph/edges"
 GRAPH_LINKS = "/api/agent-memory/v1/graph/links"
+RECORD_DETAIL_RE = re.compile(r"^/api/agent-memory/v1/records/[A-Za-z0-9._:-]{1,128}$")
+RECORD_REVISIONS_RE = re.compile(r"^/api/agent-memory/v1/records/[A-Za-z0-9._:-]{1,128}/revisions$")
+TASK_USAGE_RE = re.compile(r"^/api/agent-memory/v1/tasks/[A-Za-z0-9._:-]{1,128}/usage$")
 GRAPH_IMPACT_RE = re.compile(r"^/api/agent-memory/v1/graph/entities/[A-Za-z0-9._:-]{1,128}/impact$")
 MAX_BODY = 128 * 1024
 MAX_RESPONSE = 2 * 1024 * 1024 + 256
@@ -98,24 +102,45 @@ class MemoryHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.dispatch()
 
+    def do_PUT(self):
+        self.dispatch()
+
     def dispatch(self):
         peer = self.connection.getpeercert(binary_form=True)
         if not peer or not hmac.compare_digest(hashlib.sha256(peer).digest(), self.server.pin):
             return self.reject(403, "unverified_client")
 
         path, sep, _ = self.path.partition("?")
-        allowed_route = (self.command, path, sep) in (
-            ("GET", CONTEXT, "?"),
-            ("POST", RECORDS, ""),
-            ("POST", SEMANTIC_SEARCH, ""),
-            ("POST", HYBRID_CONTEXT, ""),
-            ("POST", GRAPH_ENTITIES, ""),
-            ("POST", GRAPH_EDGES, ""),
-            ("POST", GRAPH_LINKS, ""),
-        ) or (
-            self.command == "GET"
-            and sep == "?"
-            and GRAPH_IMPACT_RE.fullmatch(path) is not None
+        allowed_route = (
+            (self.command, path, sep)
+            in (
+                ("GET", CONTEXT, "?"),
+                ("POST", RECORDS, ""),
+                ("POST", PENDING_QUESTIONS, ""),
+                ("POST", SEMANTIC_SEARCH, ""),
+                ("POST", HYBRID_CONTEXT, ""),
+                ("POST", GRAPH_ENTITIES, ""),
+                ("POST", GRAPH_EDGES, ""),
+                ("POST", GRAPH_LINKS, ""),
+            )
+            or (
+                self.command == "GET"
+                and sep == "?"
+                and (
+                    GRAPH_IMPACT_RE.fullmatch(path) is not None
+                    or RECORD_DETAIL_RE.fullmatch(path) is not None
+                )
+            )
+            or (
+                self.command == "POST"
+                and sep == ""
+                and RECORD_REVISIONS_RE.fullmatch(path) is not None
+            )
+            or (
+                self.command == "PUT"
+                and sep == ""
+                and TASK_USAGE_RE.fullmatch(path) is not None
+            )
         )
         if not allowed_route or len(self.path) > 2048:
             return self.reject(404, "not_found")
