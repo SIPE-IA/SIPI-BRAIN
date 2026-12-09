@@ -121,7 +121,7 @@ Auditoría adversaria independiente ejecutada sobre `backend/src/insight_memory.
   - `backend/tests/insight_memory_continuity.rs`: **2/2 PASS**.
   - `backend/tests/local_memory_stdio.rs`: **2/2 PASS**.
   - `backend/tests/semantic_agent_contract.rs`: **3/3 PASS** y `backend/tests/semantic_web_contract.rs`: **2/2 PASS**.
-- **Estado de cierre constitucional:** **Cierre constitucional pendiente** (requiere evidencia real de intercambio mediado permitido y denegado de `001/T038`). Convenciones transversales de la `005` en LLMwiki registradas en `AGENTS.md`.
+- **Estado de cierre constitucional:** **Pendiente de `PA1`/`CA5` (`T032`–`T034`)**; la evidencia de intercambio mediado permitido y denegado del piloto local sintético quedó cubierta por `001/T084`–`T085` (`SC-008` vía SIPI Nexus, decisión formal `2026-12-09` que sustituye a `001/T038`). Convenciones transversales de la `005` en LLMwiki registradas en `AGENTS.md`.
 
 
 ## Integración controlada en `sipe-sipi-insight` (T017, T019, T021, T024, T026, T028 — 2026-12-09)
@@ -148,4 +148,4 @@ Se amplió `scripts/local_memory_mtls.py` con las rutas privadas HU3–HU5 (`GET
     - **CA7**: pregunta pendiente guardada vía `POST /pending-questions` reaparece separada en `preguntas_pendientes` dentro de `project-a` y nunca en `project-other`.
     - **CA8**: envío de uso únicamente desde el host (`PUT /tasks/{id}/usage`): `task-ca5-2` persiste `["claude-sonnet-4-5"]|170` y `task-ca5-3` (captura parcial) persiste `["claude-haiku-4-5"]|NULL` (nunca `0`).
     - **CA3**: `project-other` recibe contexto vacío y la revocación inmediata de `can_read = false` deniega la siguiente consulta con `403`.
-- **Alcance honesto:** esta sonda valida toda la cadena real de transporte mTLS, `sipibrain.exe`, PostgreSQL 18 y cliente `sipe-sipi-insight` en loopback con datos sintéticos; **`T032`–`T035` (puerta formal `PA1`, prueba con LLM/revisor humano en entorno autorizado y cierre constitucional ligado a `001/T038`) siguen declaradas pendientes.**
+- **Alcance honesto:** esta sonda valida toda la cadena real de transporte mTLS, `sipibrain.exe`, PostgreSQL 18 y cliente `sipe-sipi-insight` en loopback con datos sintéticos; la evidencia de intercambio mediado de la `001` queda vinculada a `001/T084`–`T085` (`SC-008` vía SIPI Nexus, que reemplaza formalmente a `001/T038`), pero **`T032`–`T035` (puerta formal `PA1`, prueba completa `CA5` con LLM y revisor humano en entorno autorizado, y cierre final) siguen declaradas pendientes.**
