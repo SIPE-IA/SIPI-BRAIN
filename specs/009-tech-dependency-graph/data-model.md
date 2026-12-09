@@ -66,7 +66,7 @@ Relación dirigida y tipada entre dos entidades técnicas del **mismo `wiki_id`*
   - Índices de recorrido rápido:
     - `tech_edges_downstream_idx ON tech_dependency_edges(wiki_id, source_entity_id, state)`
     - `tech_edges_upstream_idx ON tech_dependency_edges(wiki_id, target_entity_id, state)`
-  - Validación de ámbito en servicio y trigger: dos entidades enlazadas dentro de la misma wiki no pueden cruzar `company_id` distintos ni `project_id` incompatibles sin autorización del mismo ámbito.
+  - Trigger `validate_tech_edge_scope()` en `0007_tech_dependency_graph.sql` (rama sin integrar en `main`, manteniendo `TARGET_SCHEMA_VERSION = 7`) y validación en servicio: permite enlazar dentro de la misma wiki una entidad compartida (`company_id IS NULL`) con una entidad restringida (`company_id = X`) si el autor tiene permiso de escritura sobre `X`, y rechaza siempre aristas entre dos compartimentos empresariales distintos (`company_id = A ↔ B`) o entre clientes distintos (`client_id = A ↔ B`).
 
 ### `tech_dependency_edge_sources`
 Referencias a fuentes originales inmutables que respaldan cada arista (`PRIMARY KEY (edge_id, source_id)`), con trigger de pertenencia al mismo `wiki_id`.
@@ -123,5 +123,5 @@ Garantiza idempotencia atómica de escrituras (`FR-014`).
 - **`tech_entities.state`**: `active` → `retired` (conserva historial y relaciones históricas; una entidad `retired` no puede recibir nuevas aristas activas ni aparecer en recorridos operativos de impacto).
 - **`tech_dependency_edges.state`**:
   - `active` → `superseded` (al registrarse una sustitución explícita con fuente autorizada; enlaza `superseded_by_edge_id`).
-  - `active` + contradicción sin sustitución → la arista sigue en `active` (o pasa a `disputed` según estado visible) y se inserta una fila `open` en `tech_dependency_disputes`; en el canal de agentes, una arista con disputa abierta queda excluida de hechos confirmados y se reporta aparte en `disputes`.
+  - `active` + contradicción sin sustitución → la arista permanece en `active` y se inserta una fila `open` en `tech_dependency_disputes` con ambas listas de fuentes; en el canal de agentes, cualquier arista con disputa abierta queda excluida de hechos confirmados y se reporta aparte en `disputes`.
   - Sustitución explícita posterior sobre la arista disputada cierra la disputa (`resolved`) y promueve la nueva arista `active`.

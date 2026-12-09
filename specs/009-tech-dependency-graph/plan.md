@@ -53,6 +53,7 @@ specs/009-tech-dependency-graph/
 ├── plan.md                              # Este plan de implementación
 ├── research.md                          # Decisiones técnicas (Fase 0)
 ├── data-model.md                        # Esquema PostgreSQL y transiciones (Fase 1)
+├── hybrid-context-quota.txt             # Regla de cuota mixta 70 % / 30 % y redistribución (FR-009)
 ├── quickstart.md                        # Guía de validación SC-001..SC-005 (Fase 1)
 ├── checklists/
 │   └── requirements.md                  # Checklist de calidad de especificación
@@ -71,8 +72,9 @@ backend/
 │   ├── cutover_state.rs                 # Actualizar TARGET_SCHEMA_VERSION = 7
 │   └── preflight.rs                     # Registrar tablas aditivas 0007 en allowlist
 ├── src/
-│   ├── tech_graph.rs                    # Servicios CRUD, sustituciones, disputas, vínculos e impacto CTE
-│   ├── hybrid_context.rs                # Fusión significado (006) + expansión de grafo + degradación segura
+│   ├── tech_graph.rs                    # Servicios CRUD/PATCH, sustituciones, disputas, vínculos, wiki_events e impacto CTE
+│   ├── hybrid_context.rs                # Fusión significado (006) + expansión de grafo (cuota 70/30) + degradación segura
+│   ├── services.rs                      # Filtrado por compartimento de eventos del grafo en GET /events
 │   ├── api.rs                           # Rutas web /api/wikis/{wiki_id}/graph/* y /hybrid-context
 │   ├── insight_memory.rs                # Rutas privadas /graph/* y /hybrid-context (solo mTLS -> stdio)
 │   ├── local_memory_stdio.rs            # Despacho privado de nuevas rutas de agente
@@ -107,4 +109,4 @@ No aplica: todos los controles constitucionales pasan sin excepciones.
 
 ## Fase final: cierre de implementación
 
-- [ ] Actualizar `AGENTS.md` con las decisiones de diseño y convenciones nuevas de esta feature, una línea por decisión, con referencia a la spec (`[009] ...`). No incluyas entradas por incluir, asegúrate siempre de que es información transversal y relevante para el proyecto que puedan aprovechar futuras features.
+- [X] Actualizar `AGENTS.md` con las decisiones de diseño y convenciones nuevas de esta feature, una línea por decisión, con referencia a la spec (`[009] ...`). No incluyas entradas por incluir, asegúrate siempre de que es información transversal y relevante para el proyecto que puedan aprovechar futuras features.
