@@ -100,4 +100,25 @@ El panel volvió a verificar la conexión y la prueba de memoria rechazó certif
   - `vite build frontend`: **PASS** (`59 modules transformed`).
 - **Pendientes fuera de LLMwiki / cierre formal**:
   - Integración en el repositorio separado `sipe-sipi-insight` (`T017`, `T019`, `T021`, `T024`, `T026`, `T028`).
-  - Verificación independiente de autorización/concurrencia (`T031`), puerta externa formal `PA1` (`T032`–`T033`), aceptación `CA5` completa con SIPI Insight real (`T034`) y cierre constitucional ligado a `001/T038` (`T035`).
+  - Puerta externa formal `PA1` (`T032`–`T033`), aceptación `CA5` completa con SIPI Insight real (`T034`) y cierre constitucional ligado a `001/T038` (`T035`).
+
+## Verificación independiente de autorización y concurrencia (T031, 2026-12-09)
+
+Auditoría adversaria independiente ejecutada sobre `backend/src/insight_memory.rs`, `backend/src/local_memory_stdio.rs`, `backend/src/api.rs` y `backend/src/semantic_search.rs` sobre PostgreSQL 18 + pgvector:
+
+- **Hallazgos remediados en código antes de aprobar T031:**
+  1. **HIGH-1 (lecturas partidas bajo `READ COMMITTED` en PostgreSQL):** las lecturas multi-sentencia (`context`, `get_record_citation`, `human_citation_detail`, `human_task_usage` y consultas semánticas) ahora fijan `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`, evitando que un registro aparezca simultáneamente en `antecedentes` y `disputas` ante una disputa concurrente.
+  2. **HIGH-2 (`GET /api/agent-memory/v1/records/{record_id}` sin filtro epistémico ni de fuentes):** la ruta de agente ahora exige `records.state = 'active'`, `epistemic_kind IN ('verified_fact', 'decision')` y procedencia completa en `(wiki_id, project_id)`, devolviendo `403` uniforme en caso contrario.
+  3. **MEDIUM-2 (`POST /records/{id}/revisions` en reintento y base inelegible):** el replay filtra `orig_sources` por `(wiki_id, project_id)` con `ORDER BY s.id COLLATE "C"`, y la ruta principal rechaza bases `assumption` o con fuentes de otro proyecto (`403`).
+  4. **MEDIUM-3 (revocación concurrente fuera de banda en `insight_grants`):** `authority()` adquiere `FOR SHARE OF a, g` en operaciones de escritura dentro de `db::write`.
+  5. **MEDIUM-4 (`change_note > 2000`):** validado antes del bloqueo de escritura con `400 invalid_input` en lugar de `500`.
+  6. **LOW-2/LOW-3:** `disputas` en `GET /context` enlaza contra `records.head_revision_id` activa y se aplica `COLLATE "C"` de forma uniforme.
+- **Notas de frontera verificadas (sin ampliar alcance):**
+  - `PUT /tasks/{task_id}/usage` mantiene semántica de reemplazo idempotente del comprobante de tarea (sin doble conteo en reintentos).
+  - Las rutas humanas generales de la `001` (`GET /api/wikis/{wiki_id}/records/{record_id}`) no fueron modificadas por la `005`: no asignar `wiki_assignments` generales en una wiki de Insight a usuarios que deban restringirse a un único proyecto sin compartimentación empresarial (`007`).
+- **Suites y sondas ejecutadas en verde sobre PostgreSQL 18 descartable (`2026-12-09`):**
+  - `backend/tests/insight_memory_contract.rs`: **14/14 PASS** (incluye 4 sondas T031: agente inactivo + separación estricta `can_read`/`can_write` + desactivación del gestor de permisos; rechazo de `assumption`/`conflicted`/fuentes ajenas y `change_note` de 2001 caracteres; concurrencia en sustituciones, disputas con `GET /context` bajo `REPEATABLE READ` y reintentos concurrentes de preguntas pendientes; carrera de revocación `can_write=false` bajo `BUSINESS_WRITE_LOCK_KEY`).
+  - `backend/tests/insight_memory_continuity.rs`: **2/2 PASS**.
+  - `backend/tests/local_memory_stdio.rs`: **2/2 PASS**.
+  - `backend/tests/semantic_agent_contract.rs`: **3/3 PASS** y `backend/tests/semantic_web_contract.rs`: **2/2 PASS**.
+- **Estado de cierre constitucional:** **Cierre constitucional pendiente** (requiere evidencia real de intercambio mediado permitido y denegado de `001/T038`). Convenciones transversales de la `005` en LLMwiki registradas en `AGENTS.md`.

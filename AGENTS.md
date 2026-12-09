@@ -22,8 +22,10 @@ specs/001-sipibrain-collective-memory/tasks.md; no presentar tareas pendientes c
 - Aislar wikis por agente; compartir solo mediante mediación autorizada.
 - No guardar secretos en código, memoria, prompts ni registros.
 - Verificar cambios con pruebas y declarar comprobaciones pendientes.
+- [003] La verificación de conexión de agentes depende únicamente del catálogo aprobado y activo del entorno (incluido `port` de solo lectura); nunca aceptar puertos desde el cliente ni habilitar el doble sintético fuera de `local-connection-fixture` + `SIPIBRAIN_LOCAL_FIXTURE_CATALOG` en loopback.
 - [004] Mantener la tipografía IBM Plex Sans y su licencia como recursos locales; centralizar la base visual común en `frontend/src/styles/office-executive.css`.
 - [004] En formularios, distinguir una lectura vacía confirmada de un fallo, y no repetir un guardado confirmado al reintentar un refresco.
+- [005] Las rutas de memoria de agentes exigen principal verificado por canal privado (`mTLS → stdio`), permisos separados de lectura/escritura por `(client_id, project_id)` y lecturas multi-sentencia bajo `REPEATABLE READ READ ONLY`; la revisión humana de citas/uso exige además `insight_human_project_permissions` activo con denegación uniforme `404`.
 - [006] El runtime principal opera exclusivamente sobre PostgreSQL 18 + `pgvector` 0.8.7 vía `SIPIBRAIN_DATABASE_URL` (sin dependencias SQLite en `backend/Cargo.toml`); la importación legada vive aislada en `backend/migrate/`.
 - [006] La búsqueda semántica por coseno exacto permanece desactivada por defecto mediante el control único compartido `semantic_activation_state` para web y canal privado mTLS → stdio, nunca indexa `original_sources.body` y usa inferencia local sin descargas fijada por SHA-256.
 - Commits convencionales, sin atribución a IA; Makefiles con targets canónicos y alias universales.

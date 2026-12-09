@@ -96,7 +96,7 @@ description: "Tareas de implementación de la especificación 003"
 
 ## Fase 8 — Mantenimiento final
 
-- [ ] T031 Como último paso de implementación, registrar en `AGENTS.md` solo las decisiones nuevas y transversales que deje la ampliación, con referencia a la 003. No dar por cerrada la entrega por este cambio documental.
+- [X] T031 Como último paso de implementación, registrar en `AGENTS.md` solo las decisiones nuevas y transversales que deje la ampliación, con referencia a la 003. No dar por cerrada la entrega por este cambio documental.
 
 ## Dependencias y orden de ejecución
 
