@@ -5,7 +5,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::io::{BufRead, Read, Write};
 use tower::ServiceExt;
 
@@ -34,7 +34,7 @@ struct Envelope {
 }
 
 /// Accept one request from the private gateway's inherited stdio pipes only.
-pub async fn serve_once(pool: SqlitePool, principal: String) -> Result<(), String> {
+pub async fn serve_once(pool: PgPool, principal: String) -> Result<(), String> {
     let valid = principal.len() <= 128
         && principal
             .as_bytes()
@@ -66,7 +66,7 @@ pub async fn serve_once(pool: SqlitePool, principal: String) -> Result<(), Strin
     Ok(())
 }
 
-async fn dispatch(pool: SqlitePool, principal: String, input: Envelope) -> Value {
+async fn dispatch(pool: PgPool, principal: String, input: Envelope) -> Value {
     let Ok(uri) = input.path.parse::<Uri>() else {
         return error(400, "invalid_input");
     };

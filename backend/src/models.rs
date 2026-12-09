@@ -240,7 +240,7 @@ pub enum AssignmentAction {
     Revoke,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssignmentInput {
     pub user_id: String,

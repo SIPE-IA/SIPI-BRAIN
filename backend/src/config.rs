@@ -1,23 +1,39 @@
-use std::{net::SocketAddr, path::PathBuf, time::Duration};
-pub fn data_dir() -> Result<PathBuf, String> {
-    let dir = std::env::var_os("SIPIBRAIN_DATA_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("LOCALAPPDATA")
-                .map(|root| PathBuf::from(root).join("SIPECOM/SIPI-brain/pilot"))
-        })
-        .ok_or("Set SIPIBRAIN_DATA_DIR to a private local directory.")?;
-    if dir.to_string_lossy().starts_with("\\\\") {
-        return Err("Data directory must be local.".into());
-    }
-    Ok(dir)
+use std::{net::SocketAddr, time::Duration};
+
+pub const DATABASE_URL_ENV: &str = "SIPIBRAIN_DATABASE_URL";
+
+/// Reads the PostgreSQL connection string strictly from `SIPIBRAIN_DATABASE_URL`.
+/// Never echoes the DSN or credentials in diagnostic errors.
+pub fn database_url() -> Result<String, String> {
+    let raw = std::env::var(DATABASE_URL_ENV)
+        .map_err(|_| "Set SIPIBRAIN_DATABASE_URL to a PostgreSQL 18 connection string.".to_owned())?;
+    validate_database_url(&raw)
 }
+
+pub fn validate_database_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Set SIPIBRAIN_DATABASE_URL to a PostgreSQL 18 connection string.".into());
+    }
+    if !(trimmed.starts_with("postgres://") || trimmed.starts_with("postgresql://")) {
+        return Err(
+            "SIPIBRAIN_DATABASE_URL must use a postgres:// or postgresql:// connection string."
+                .into(),
+        );
+    }
+    trimmed
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .map_err(|_| "SIPIBRAIN_DATABASE_URL is not a valid PostgreSQL connection string.".to_owned())?;
+    Ok(trimmed.to_owned())
+}
+
 pub fn validate_bind(bind: SocketAddr) -> Result<(), String> {
     if !bind.ip().is_loopback() {
         return Err("Only loopback bind addresses are permitted.".into());
     }
     Ok(())
 }
+
 pub fn origin(bind: SocketAddr) -> Result<String, String> {
     let origin = std::env::var("SIPIBRAIN_ORIGIN").unwrap_or_else(|_| format!("http://{bind}"));
     let uri: axum::http::Uri = origin.parse().map_err(|_| "Invalid application origin.")?;

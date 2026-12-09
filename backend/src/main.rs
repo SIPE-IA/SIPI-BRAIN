@@ -11,12 +11,13 @@ use std::{
 #[command(
     name = "sipibrain",
     version,
-    about = "Local synthetic SIPI-brain pilot. Never use real sensitive data."
+    about = "Local synthetic SIPI-brain pilot backed by PostgreSQL 18 + pgvector. Never use real sensitive data."
 )]
 struct Cli {
     #[command(subcommand)]
     command: Command,
 }
+
 #[derive(Subcommand)]
 enum Command {
     /// Seed fictitious pilot knowledge only; never creates usable user credentials.
@@ -24,7 +25,7 @@ enum Command {
         #[arg(long, required = true)]
         synthetic: bool,
     },
-    /// Initialize the local SQLite schema.
+    /// Initialize the PostgreSQL schema and session store (requires pgvector 0.8.x).
     InitDb,
     /// Interactively create the first administrator (only once).
     BootstrapAdmin,
@@ -60,6 +61,7 @@ enum Command {
         static_dir: PathBuf,
     },
 }
+
 #[tokio::main]
 async fn main() -> ExitCode {
     match run(Cli::parse()).await {
@@ -70,6 +72,7 @@ async fn main() -> ExitCode {
         }
     }
 }
+
 async fn run(cli: Cli) -> Result<(), String> {
     if matches!(cli.command, Command::SeedPilot { synthetic: false }) {
         return Err("Synthetic seeding requires --synthetic.".into());
@@ -84,21 +87,13 @@ async fn run(cli: Cli) -> Result<(), String> {
             return Err("Static directory must contain index.html.".into());
         }
     }
-    if matches!(cli.command, Command::MemoryLocalStdio { .. })
-        && std::env::var_os("SIPIBRAIN_DATA_DIR").is_none()
-    {
-        return Err("Local memory stdio requires an explicit SIPIBRAIN_DATA_DIR.".into());
-    }
-    let dir = config::data_dir()?;
-    if matches!(cli.command, Command::MemoryLocalStdio { .. })
-        && (!dir.is_absolute() || !dir.join("sipibrain.db").is_file())
-    {
-        return Err("Local memory stdio requires an existing local database.".into());
-    }
-    std::fs::create_dir_all(&dir).map_err(|_| "Cannot create private data directory.")?;
-    let pool = db::open(&dir.join("sipibrain.db"))
-        .await
-        .map_err(|_| "Database initialization failed.")?;
+
+    let dsn = config::database_url()?;
+    let pool = match cli.command {
+        Command::InitDb => db::init_db(&dsn).await?,
+        _ => db::open_runtime(&dsn).await?,
+    };
+
     match cli.command {
         Command::InitDb => println!("Database initialized."),
         Command::MemoryLocalStdio { principal } => {
@@ -147,12 +142,13 @@ async fn run(cli: Cli) -> Result<(), String> {
             username,
             designation_ref,
         } => {
-            let user_id: Option<String> =
-                sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND active = 1")
-                    .bind(&username)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|_| "Database query failed.")?;
+            let user_id: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM users WHERE username = $1 AND active = true",
+            )
+            .bind(&username)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| "Database query failed.")?;
             let user_id = user_id.ok_or("Active user not found.")?;
             services::designate_company_permission_manager(&pool, &user_id, &designation_ref)
                 .await
@@ -163,12 +159,13 @@ async fn run(cli: Cli) -> Result<(), String> {
             username,
             designation_ref,
         } => {
-            let user_id: Option<String> =
-                sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND active = 1")
-                    .bind(&username)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|_| "Database query failed.")?;
+            let user_id: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM users WHERE username = $1 AND active = true",
+            )
+            .bind(&username)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| "Database query failed.")?;
             let user_id = user_id.ok_or("Active user not found.")?;
             services::designate_global_publication_approver(&pool, &user_id, &designation_ref)
                 .await

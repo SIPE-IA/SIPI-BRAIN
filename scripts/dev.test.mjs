@@ -70,7 +70,7 @@ test('stop while building prevents a late startup', { timeout: 15000 }, async ()
     mkdirSync(join(cwd, 'scripts'))
     cpSync(new URL('./dev.mjs', import.meta.url), join(cwd, 'scripts/dev.mjs'))
     const makefile = readFileSync(new URL('../Makefile', import.meta.url), 'utf8')
-    writeFileSync(join(cwd, 'Makefile'), makefile.replace(/\nbuild:[\s\S]*?\n\n/, '\nbuild:\n\tnode slow.cjs\n\n'))
+    writeFileSync(join(cwd, 'Makefile'), makefile.replace(/\r?\nbuild:[\s\S]*?\r?\n\r?\n/, '\nbuild:\n\tnode slow.cjs\n\n'))
     writeFileSync(join(cwd, 'slow.cjs'), `
       const fs = require('node:fs')
       fs.writeFileSync('building', '')
@@ -100,6 +100,29 @@ test('stop while building prevents a late startup', { timeout: 15000 }, async ()
       spawnSync('make', ['stop'], { cwd, timeout: 5000 })
       await once(dev, 'close')
     }
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
+
+test('dev-backend fails without SIPIBRAIN_DATABASE_URL and creates no SQLite files', { timeout: 15000 }, async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'sipibrain-no-dsn-'))
+  try {
+    mkdirSync(join(cwd, 'scripts'))
+    cpSync(new URL('./dev.mjs', import.meta.url), join(cwd, 'scripts/dev.mjs'))
+    const makefile = readFileSync(new URL('../Makefile', import.meta.url), 'utf8')
+    writeFileSync(join(cwd, 'Makefile'), makefile.replace(/\r?\nbuild:[\s\S]*?\r?\n\r?\n/, '\nbuild:\n\tnode -e "process.exit(0)"\n\n'))
+    const env = { ...process.env }
+    delete env.SIPIBRAIN_DATABASE_URL
+    const result = spawnSync(process.execPath, ['scripts/dev.mjs', 'dev-backend'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      timeout: 10000
+    })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /SIPIBRAIN_DATABASE_URL/)
+    assert.equal(existsSync(join(cwd, '.make-dev', 'data')), false)
+  } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
 })

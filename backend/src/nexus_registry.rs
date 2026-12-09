@@ -1,6 +1,8 @@
 use crate::models::{AgentConnectionType, NexusAgentStatus};
-use sqlx::{Connection, Row, SqliteConnection, sqlite::SqliteConnectOptions};
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NexusRegistryAgent {
@@ -176,6 +178,75 @@ fn parse_a2a_url_and_port(raw: Option<String>) -> Result<(Option<String>, Option
     Ok((Some(trimmed.to_owned()), uri.port_u16()))
 }
 
+#[derive(Deserialize)]
+struct RawRegistryRow {
+    agent_id: String,
+    name: String,
+    connection_type: String,
+    ready_url: Option<String>,
+    revoked_flag: i64,
+}
+
+const NEXUS_REGISTRY_QUERY_PY: &str = r#"
+import json, pathlib, sqlite3, sys
+p = pathlib.Path(sys.argv[1]).resolve(strict=True)
+conn = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True)
+try:
+    cur = conn.execute(
+        "SELECT CAST(agent_id AS TEXT), CAST(COALESCE(name, '') AS TEXT), "
+        "CAST(connection_type AS TEXT), "
+        "CASE WHEN ready_url IS NULL THEN NULL ELSE CAST(ready_url AS TEXT) END, "
+        "CASE WHEN revoked IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END "
+        "FROM agents ORDER BY agent_id"
+    )
+    rows = [
+        {
+            "agent_id": r[0],
+            "name": r[1],
+            "connection_type": r[2],
+            "ready_url": r[3],
+            "revoked_flag": int(r[4]),
+        }
+        for r in cur.fetchall()
+    ]
+    sys.stdout.write(json.dumps(rows, ensure_ascii=False))
+finally:
+    conn.close()
+"#;
+
+async fn query_external_nexus_registry(path: &Path) -> Result<Vec<RawRegistryRow>, NexusReadError> {
+    let candidates: Vec<String> = match std::env::var("SIPIBRAIN_PYTHON") {
+        Ok(p) if !p.trim().is_empty() => vec![p],
+        _ => vec!["python".to_owned(), "python3".to_owned()],
+    };
+    let mut last_output = None;
+    for bin in candidates {
+        let mut cmd = tokio::process::Command::new(&bin);
+        cmd.arg("-I")
+            .arg("-B")
+            .arg("-c")
+            .arg(NEXUS_REGISTRY_QUERY_PY)
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        match tokio::time::timeout(Duration::from_secs(5), cmd.output()).await {
+            Ok(Ok(out)) => {
+                last_output = Some(out);
+                break;
+            }
+            Ok(Err(_)) => continue,
+            Err(_) => return Err(NexusReadError::RegistryUnreadable),
+        }
+    }
+    let output = last_output.ok_or(NexusReadError::RegistryUnreadable)?;
+    if !output.status.success() {
+        return Err(NexusReadError::RegistryUnreadable);
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| NexusReadError::InvalidAgentRecord)
+}
+
 /// Strictly read-only inspection of SIPI Nexus's local `registry.db`.
 /// Never opens `.env`, never selects `secret_sha256`, and never mutates the file.
 pub async fn read_local_registry(
@@ -185,63 +256,30 @@ pub async fn read_local_registry(
     let (root_text, data_dir_text, registry_path) =
         resolve_registry_path(nexus_root_path, nexus_data_dir)?;
 
-    let options = SqliteConnectOptions::new()
-        .filename(&registry_path)
-        .read_only(true);
-    let mut conn = SqliteConnection::connect_with(&options)
-        .await
-        .map_err(|_| NexusReadError::RegistryUnreadable)?;
-
-    let rows = sqlx::query(
-        "SELECT
-             CAST(agent_id AS TEXT) AS agent_id,
-             CAST(COALESCE(name, '') AS TEXT) AS name,
-             CAST(connection_type AS TEXT) AS connection_type,
-             CASE WHEN ready_url IS NULL THEN NULL ELSE CAST(ready_url AS TEXT) END AS ready_url,
-             CASE WHEN revoked IN (1, '1', 'true', 'TRUE') THEN 1 ELSE 0 END AS revoked_flag
-         FROM agents
-         ORDER BY agent_id",
-    )
-    .fetch_all(&mut conn)
-    .await
-    .map_err(|_| NexusReadError::RegistryUnreadable)?;
+    let rows = query_external_nexus_registry(&registry_path).await?;
 
     let mut agents = Vec::with_capacity(rows.len());
     for row in rows {
-        let agent_id: String = row
-            .try_get("agent_id")
-            .map_err(|_| NexusReadError::InvalidAgentRecord)?;
+        let agent_id = row.agent_id;
         if !valid_agent_id(&agent_id) {
             return Err(NexusReadError::InvalidAgentRecord);
         }
-        let raw_name: String = row
-            .try_get("name")
-            .map_err(|_| NexusReadError::InvalidAgentRecord)?;
-        let name = if raw_name.trim().is_empty() {
+        let name = if row.name.trim().is_empty() {
             agent_id.clone()
         } else {
-            raw_name.trim().to_owned()
+            row.name.trim().to_owned()
         };
-        let conn_str: String = row
-            .try_get("connection_type")
-            .map_err(|_| NexusReadError::InvalidAgentRecord)?;
-        let connection_type = match conn_str.as_str() {
+        let connection_type = match row.connection_type.as_str() {
             "a2a" => AgentConnectionType::A2a,
             "cli" => AgentConnectionType::Cli,
             "foundry" => AgentConnectionType::Foundry,
             _ => return Err(NexusReadError::InvalidAgentRecord),
         };
-        let raw_ready_url: Option<String> = row
-            .try_get("ready_url")
-            .map_err(|_| NexusReadError::InvalidAgentRecord)?;
         let (ready_url, port) = match connection_type {
-            AgentConnectionType::A2a => parse_a2a_url_and_port(raw_ready_url)?,
+            AgentConnectionType::A2a => parse_a2a_url_and_port(row.ready_url)?,
             AgentConnectionType::Cli | AgentConnectionType::Foundry => (None, None),
         };
-        let revoked_flag: i64 = row
-            .try_get("revoked_flag")
-            .map_err(|_| NexusReadError::InvalidAgentRecord)?;
-        let nexus_status = if revoked_flag != 0 {
+        let nexus_status = if row.revoked_flag != 0 {
             NexusAgentStatus::Revoked
         } else if connection_type == AgentConnectionType::Foundry {
             NexusAgentStatus::Unavailable
@@ -259,7 +297,6 @@ pub async fn read_local_registry(
         });
     }
 
-    let _ = conn.close().await;
     Ok((
         root_text,
         data_dir_text,

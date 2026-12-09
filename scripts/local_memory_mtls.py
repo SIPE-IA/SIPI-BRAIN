@@ -1,5 +1,5 @@
 
-"""Opt-in local mTLS listener for the SQLite-backed Insight memory routes."""
+"""Opt-in local mTLS listener for the PostgreSQL-backed Insight memory routes."""
 
 import argparse
 import hashlib
@@ -52,7 +52,7 @@ class MemoryServer(http.server.HTTPServer):
         self.context.verify_mode = ssl.CERT_REQUIRED
         self.pin = options.client_sha256
         self.command = [options.backend, "memory-local-stdio", "--principal", options.principal]
-        self.env = {**os.environ, "SIPIBRAIN_DATA_DIR": str(options.data_dir)}
+        self.env = {**os.environ}
         super().__init__(("127.0.0.1", options.port), MemoryHandler)
 
     def get_request(self):
@@ -154,14 +154,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--backend", required=True, type=one_local_path)
-    parser.add_argument("--data-dir", required=True, type=one_local_path)
     parser.add_argument("--server-cert", required=True, type=one_local_path)
     parser.add_argument("--server-key", required=True, type=one_local_path)
     parser.add_argument("--client-ca", required=True, type=one_local_path)
     parser.add_argument("--client-sha256", required=True, type=client_fingerprint)
     parser.add_argument("--principal", required=True, type=principal_id)
     options = parser.parse_args()
-    if not 0 <= options.port <= 65535 or not options.backend.is_file() or not (options.data_dir / "sipibrain.db").is_file():
+    db_url = os.environ.get("SIPIBRAIN_DATABASE_URL", "").strip()
+    if not 0 <= options.port <= 65535 or not options.backend.is_file() or not db_url:
         parser.exit(2, "Invalid local memory listener configuration.\n")
     try:
         with MemoryServer(options) as server:

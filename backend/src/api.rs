@@ -8,22 +8,21 @@ use axum::{
     routing::{any, get, post},
 };
 use serde::de::DeserializeOwned;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::{path::Path, sync::Arc};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_sessions::{Expiry, Session, SessionManagerLayer, cookie::SameSite};
-use tower_sessions_sqlx_store::SqliteStore;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub pool: SqlitePool,
+    pub pool: PgPool,
     pub origins: Arc<Vec<String>>,
     catalog: Catalog,
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
 }
 
 pub async fn application(
-    pool: SqlitePool,
+    pool: PgPool,
     origin: &str,
     static_dir: &Path,
 ) -> Result<Router, String> {
@@ -31,7 +30,7 @@ pub async fn application(
 }
 
 pub async fn application_with_catalog(
-    pool: SqlitePool,
+    pool: PgPool,
     origin: &str,
     static_dir: &Path,
     catalog: Catalog,
@@ -40,7 +39,7 @@ pub async fn application_with_catalog(
 }
 
 pub async fn application_with_vault(
-    pool: SqlitePool,
+    pool: PgPool,
     origin: &str,
     static_dir: &Path,
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
@@ -49,7 +48,7 @@ pub async fn application_with_vault(
 }
 
 pub async fn application_with_catalog_and_vault(
-    pool: SqlitePool,
+    pool: PgPool,
     origin: &str,
     static_dir: &Path,
     catalog: Catalog,
@@ -58,14 +57,8 @@ pub async fn application_with_catalog_and_vault(
     if !static_dir.is_dir() || !static_dir.join("index.html").is_file() {
         return Err("Static directory must contain index.html.".into());
     }
-    db::migrate(&pool)
-        .await
-        .map_err(|_| "Database migration failed.")?;
-    let store = SqliteStore::new(pool.clone());
-    store
-        .migrate()
-        .await
-        .map_err(|_| "Session migration failed.")?;
+    db::verify_runtime_schema(&pool).await?;
+    let store = db::session_store(&pool);
     let mut origins = vec![origin.to_owned()];
     if let Ok(dev_origin) = std::env::var("SIPIBRAIN_DEV_ORIGIN") {
         if dev_origin != "http://127.0.0.1:5173" && dev_origin != "http://localhost:5173" {
