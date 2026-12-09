@@ -28,17 +28,17 @@ async fn memory_map_enforces_strict_authorization_n_agents_ports_and_zero_secret
         .await
         .unwrap();
     for (agent_id, agent_name, port, wiki_id, wiki_name) in [
-        ("agent-c", "SIPI Auditor", Some(8103_i64), "auditor", "SIPI Auditor"),
-        ("agent-d", "SIPI Hidden", Some(8104_i64), "hidden", "SIPI Hidden"),
+        ("agent-c", "SIPI Auditor", Some(8103_i32), "auditor", "SIPI Auditor"),
+        ("agent-d", "SIPI Hidden", Some(8104_i32), "hidden", "SIPI Hidden"),
     ] {
-        sqlx::query("INSERT INTO agents(id, name, active, port) VALUES(?, ?, 1, ?)")
+        sqlx::query("INSERT INTO agents(id, name, active, port) VALUES($1, $2, true, $3)")
             .bind(agent_id)
             .bind(agent_name)
             .bind(port)
             .execute(&one.pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO wikis(id, agent_id, name) VALUES(?, ?, ?)")
+        sqlx::query("INSERT INTO wikis(id, agent_id, name) VALUES($1, $2, $3)")
             .bind(wiki_id)
             .bind(agent_id)
             .bind(wiki_name)
@@ -51,7 +51,7 @@ async fn memory_map_enforces_strict_authorization_n_agents_ports_and_zero_secret
     for wiki_id in ["estimator", "auditor"] {
         sqlx::query(
             "INSERT INTO wiki_assignments(user_id, wiki_id, assigned_by, assigned_at)
-             VALUES('one', ?, 'admin', '2026-12-08T00:00:00Z')",
+             VALUES('one', $1, 'admin', '2026-12-08T00:00:00Z')",
         )
         .bind(wiki_id)
         .execute(&one.pool)

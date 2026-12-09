@@ -7,7 +7,7 @@ use sipibrain::{models::ExchangeReceiptState as ExchangeStatus, services::execut
 use sipibrain::integrations::{
     ExchangeDecision, ExchangeFailure, ExchangeRequest, ExchangeTransport, RetrievedRfd,
 };
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
@@ -55,7 +55,7 @@ async fn authorized_exchange_retrieves_only_after_identity_and_mediation() {
     assert_eq!(receipt.decision_ref.as_deref(), Some("synthetic-decision"));
     assert_eq!(receipt.expires_at, Some(NOW as i64 + 60));
     let delivered: String = sqlx::query_scalar(
-        "SELECT delivered_refs FROM exchange_receipts WHERE id = ? AND state = 'transferred'",
+        "SELECT delivered_refs FROM exchange_receipts WHERE id = $1 AND state = 'transferred'",
     )
     .bind(&receipt.id)
     .fetch_one(&pool)
@@ -233,7 +233,7 @@ async fn pre_delivery_timeout_and_indeterminate_transfer_do_not_claim_success_or
         .expect("the uncertain outcome must be recorded");
     assert_eq!(receipt.state, ExchangeStatus::Indeterminate);
     let durable: (String, String) =
-        sqlx::query_as("SELECT state, delivered_refs FROM exchange_receipts WHERE id = ?")
+        sqlx::query_as("SELECT state, delivered_refs FROM exchange_receipts WHERE id = $1")
             .bind(receipt.id)
             .fetch_one(&pool)
             .await
@@ -244,9 +244,11 @@ async fn pre_delivery_timeout_and_indeterminate_transfer_do_not_claim_success_or
 #[tokio::test]
 async fn receipt_write_failure_does_not_release_records() {
     let (_db, pool) = exchange::database().await;
-    sqlx::query(
-        "CREATE TRIGGER prevent_receipt BEFORE INSERT ON exchange_receipts
-                 BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END",
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_prevent_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'synthetic write failure' USING ERRCODE = '23514'; END; $$;
+         CREATE TRIGGER prevent_receipt BEFORE INSERT ON exchange_receipts
+         FOR EACH ROW EXECUTE FUNCTION test_prevent_receipt();",
     )
     .execute(&pool)
     .await
@@ -299,7 +301,7 @@ async fn no_eligible_results_are_not_a_completed_transfer() {
     assert!(result.records.is_empty());
     let receipt = result.receipt.unwrap();
     let row: (String, String) =
-        sqlx::query_as("SELECT state, delivered_refs FROM exchange_receipts WHERE id = ?")
+        sqlx::query_as("SELECT state, delivered_refs FROM exchange_receipts WHERE id = $1")
             .bind(receipt.id)
             .fetch_one(&pool)
             .await
@@ -344,12 +346,10 @@ impl ExchangeTransport for ObservableDouble {
 
 #[tokio::test]
 async fn decision_must_not_expire_before_first_release_of_records() {
-    let (dir, db) = exchange::database().await;
+    let (isolated, db) = exchange::database().await;
     db.close().await;
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(dir.path().join("exchange.sqlite"))
-        .foreign_keys(true);
-    let pool = SqlitePoolOptions::new()
+    let options: PgConnectOptions = isolated.dsn.parse().unwrap();
+    let pool = PgPoolOptions::new()
         .max_connections(1)
         .connect_with(options)
         .await

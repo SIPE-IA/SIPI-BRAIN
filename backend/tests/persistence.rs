@@ -28,21 +28,21 @@ async fn originals_and_revisions_survive_restart_and_cannot_be_rewritten() {
     assert_eq!(recovered.body, record);
     let source_id = source["id"].as_str().unwrap();
     assert!(
-        sqlx::query("UPDATE original_sources SET body='changed' WHERE id=?")
+        sqlx::query("UPDATE original_sources SET body='changed' WHERE id=$1")
             .bind(source_id)
             .execute(&c.pool)
             .await
             .is_err()
     );
     assert!(
-        sqlx::query("DELETE FROM original_sources WHERE id=?")
+        sqlx::query("DELETE FROM original_sources WHERE id=$1")
             .bind(source_id)
             .execute(&c.pool)
             .await
             .is_err()
     );
     assert!(
-        sqlx::query("UPDATE revisions SET body_markdown='changed' WHERE id=?")
+        sqlx::query("UPDATE revisions SET body_markdown='changed' WHERE id=$1")
             .bind(record["head_revision_id"].as_str().unwrap())
             .execute(&c.pool)
             .await

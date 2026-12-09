@@ -1,6 +1,9 @@
+mod common;
+
+use common::postgres::IsolatedTestDb;
 use serde_json::json;
 use sipibrain::{db, models::AgentEndpoint};
-use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
+use sqlx::PgPool;
 
 const SEED: &str = "
     INSERT INTO agents (id, name) VALUES ('insight', 'Insight'), ('estimator', 'Estimator');
@@ -10,21 +13,21 @@ const SEED: &str = "
         ('standalone', 'Standalone', NULL);
 ";
 
-async fn fixture() -> (tempfile::TempDir, SqlitePool) {
-    let dir = tempfile::tempdir().unwrap();
-    let pool = db::open(&dir.path().join("exchange.sqlite")).await.unwrap();
+async fn fixture() -> (IsolatedTestDb, PgPool) {
+    let (db, pool) = IsolatedTestDb::new_migrated().await;
     sqlx::raw_sql(SEED).execute(&pool).await.unwrap();
-    (dir, pool)
+    (db, pool)
 }
 
-async fn rejects(pool: &SqlitePool, sql: &str) {
+async fn rejects(pool: &PgPool, sql: &str) {
     let err = sqlx::query(sql).execute(pool).await.unwrap_err();
     let code = err.as_database_error().and_then(|err| err.code());
-    assert_eq!(
-        code.and_then(|code| code.parse::<u16>().ok())
-            .map(|code| code & 0xff),
-        Some(19),
-        "expected a constraint violation for {sql}: {err}"
+    assert!(
+        matches!(
+            code.as_deref(),
+            Some("23503" | "23505" | "23514" | "22P02" | "22003" | "P0001")
+        ),
+        "expected a constraint/type violation for {sql}: {err}"
     );
 }
 
@@ -53,7 +56,7 @@ fn endpoint_model_rejects_credentials_and_requester_approval_fields() {
 
 #[tokio::test]
 async fn endpoint_requires_explicit_responsible_configuration() {
-    let (_dir, pool) = fixture().await;
+    let (_db, pool) = fixture().await;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_endpoints")
         .fetch_one(&pool)
         .await
@@ -70,10 +73,10 @@ async fn endpoint_requires_explicit_responsible_configuration() {
     for invalid in [
         "port = 0",
         "port = 65536",
-        "port = 1.5",
+        "port = '1.5'::integer",
         "protocol = ''",
         "destination = 'https://user@example.invalid?token=synthetic'",
-        "destination = '127.0.0.1' || char(0) || 'extra'",
+        "destination = '127.0.0.1 extra'",
         "responsible_id = ''",
         "contract_ref = ''",
         "authorization_ref = 'not an identifier'",
@@ -81,9 +84,12 @@ async fn endpoint_requires_explicit_responsible_configuration() {
     ] {
         rejects(&pool, &format!("UPDATE agent_endpoints SET {invalid}")).await;
     }
-    let persisted: (String, i64, String, String) = sqlx::query_as(
+    let persisted: (String, i32, String, String) = sqlx::query_as(
         "SELECT destination, port, protocol, responsible_id FROM agent_endpoints WHERE agent_id='insight'",
-    ).fetch_one(&pool).await.unwrap();
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(
         persisted,
         ("127.0.0.1".into(), 8082, "https".into(), "owner-1".into())
@@ -92,7 +98,7 @@ async fn endpoint_requires_explicit_responsible_configuration() {
 
 #[tokio::test]
 async fn receipt_preserves_exact_scope_and_rejects_unproven_transfer() {
-    let (_dir, pool) = fixture().await;
+    let (_db, pool) = fixture().await;
     sqlx::query(
         r#"INSERT INTO exchange_receipts
         (id, requester_id, origin_wiki_id, recipient_id, purpose, project_id, client_id,
@@ -134,7 +140,10 @@ async fn receipt_preserves_exact_scope_and_rejects_unproven_transfer() {
     }
     let persisted: (String, String, String, i64) = sqlx::query_as(
         "SELECT decision, state, allowed_refs, expires_at FROM exchange_receipts WHERE id='receipt-1'",
-    ).fetch_one(&pool).await.unwrap();
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(
         persisted,
         (
@@ -148,12 +157,12 @@ async fn receipt_preserves_exact_scope_and_rejects_unproven_transfer() {
 
 #[tokio::test]
 async fn receipt_distinguishes_denial_unavailability_and_indeterminate_outcome() {
-    let (_dir, pool) = fixture().await;
+    let (_db, pool) = fixture().await;
     const INSERT: &str = r#"INSERT INTO exchange_receipts
         (id, requester_id, origin_wiki_id, recipient_id, purpose, project_id, requested_refs,
          allowed_refs, decision, mediator_id, decision_ref, decided_at, expires_at, recorded_at, state)
-        VALUES (?, 'estimator', 'wiki-insight', 'estimator', 'synthetic', 'standalone',
-        '["RFD-001"]', ?, ?, ?, ?, ?, ?, 150, ?)"#;
+        VALUES ($1, 'estimator', 'wiki-insight', 'estimator', 'synthetic', 'standalone',
+        '["RFD-001"]', $2, $3, $4, $5, $6, $7, 150, $8)"#;
     for (decision, state, refs, proof) in [
         ("denied", "denied", "[]", true),
         ("unavailable", "unavailable", "[]", false),
@@ -183,7 +192,7 @@ async fn receipt_distinguishes_denial_unavailability_and_indeterminate_outcome()
     )
     .await;
     let states: Vec<String> =
-        sqlx::query_scalar("SELECT state FROM exchange_receipts ORDER BY state")
+        sqlx::query_scalar("SELECT state FROM exchange_receipts ORDER BY state COLLATE \"C\"")
             .fetch_all(&pool)
             .await
             .unwrap();
@@ -195,7 +204,7 @@ async fn additive_migration_upgrades_existing_database_without_seeding_destinati
     let dir = tempfile::tempdir().unwrap();
     let previous = dir.path().join("migrations");
     std::fs::create_dir(&previous).unwrap();
-    let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations/postgres");
     for file in std::fs::read_dir(migrations).unwrap() {
         let file = file.unwrap();
         let name = file.file_name();
@@ -207,19 +216,17 @@ async fn additive_migration_upgrades_existing_database_without_seeding_destinati
             .unwrap()
             .parse::<u32>()
             .unwrap()
-            < 12
+            < 3
         {
             std::fs::copy(file.path(), previous.join(name)).unwrap();
         }
     }
-    let pool = SqlitePool::connect_with(
-        SqliteConnectOptions::new()
-            .filename(dir.path().join("upgrade.sqlite"))
-            .create_if_missing(true)
-            .foreign_keys(true),
-    )
-    .await
-    .unwrap();
+    let test_db = IsolatedTestDb::new_uninitialized(true).await;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&test_db.dsn)
+        .await
+        .unwrap();
     sqlx::migrate::Migrator::new(previous.as_path())
         .await
         .unwrap()

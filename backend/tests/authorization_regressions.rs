@@ -11,8 +11,13 @@ fn proposal(base: &Value, body: &str) -> Value {
 async fn revoked_assignment_is_rechecked_after_waiting_for_writer_lock() {
     let mut c = TestClient::knowledge().await;
     let base = c.record("antecedent", vec![]).await;
-    let pool = sipibrain::db::open(&c.root.join("test.db")).await.unwrap();
-    let mut lock = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let pool = c.db.open_pool().await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(sipibrain::db::BUSINESS_WRITE_LOCK_KEY)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM wiki_assignments WHERE user_id='one' AND wiki_id='insight'")
         .execute(&mut *lock)
         .await
@@ -33,8 +38,8 @@ async fn revoked_assignment_is_rechecked_after_waiting_for_writer_lock() {
         .await
         .unwrap();
     assert_eq!(count, 0);
-    let state: (String, i64, String) =
-        sqlx::query_as("SELECT head_revision_id,generation,state FROM records WHERE id=?")
+    let state: (String, i32, String) =
+        sqlx::query_as("SELECT head_revision_id,generation,state FROM records WHERE id=$1")
             .bind(base["id"].as_str().unwrap())
             .fetch_one(&pool)
             .await

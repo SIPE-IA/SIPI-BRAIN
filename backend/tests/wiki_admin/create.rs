@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 const PATH: &str = "/api/admin/wikis";
 
 async fn eligible(client: &TestClient, id: &str) {
-    sqlx::query("INSERT INTO agents(id,name) VALUES(?,?)")
+    sqlx::query("INSERT INTO agents(id,name) VALUES($1,$2)")
         .bind(id)
         .bind(id)
         .execute(&client.pool)
@@ -71,7 +71,7 @@ async fn rejected_or_failed_creation_does_not_change_wikis_and_race_has_one_winn
     let mut client = TestClient::knowledge().await;
     eligible(&client, "new-agent").await;
     eligible(&client, "disabled-agent").await;
-    sqlx::query("UPDATE agents SET active=0 WHERE id='disabled-agent'")
+    sqlx::query("UPDATE agents SET active = false WHERE id='disabled-agent'")
         .execute(&client.pool)
         .await
         .unwrap();
@@ -96,8 +96,15 @@ async fn rejected_or_failed_creation_does_not_change_wikis_and_race_has_one_winn
     ] {
         assert_eq!(client.post(PATH, invalid).await.status, 400);
     }
-    sqlx::query("CREATE TRIGGER test_wiki_failure BEFORE INSERT ON wikis WHEN NEW.name='Fail' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
-        .execute(&client.pool).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_wiki_failure_fn() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'synthetic failure' USING ERRCODE = '23514'; END; $$;
+         CREATE TRIGGER test_wiki_failure BEFORE INSERT ON wikis
+         FOR EACH ROW WHEN (NEW.name = 'Fail') EXECUTE FUNCTION test_wiki_failure_fn();",
+    )
+    .execute(&client.pool)
+    .await
+    .unwrap();
     assert_eq!(
         client
             .post(PATH, json!({"name":"Fail","agent_id":"new-agent"}))

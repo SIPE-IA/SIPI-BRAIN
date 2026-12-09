@@ -46,9 +46,9 @@ async fn confirmed_context_persists_after_reopen_and_excludes_other_scopes() {
     assert_eq!(f.receipt_count().await, 1);
     sqlx::raw_sql(
         "
-        UPDATE insight_grants SET can_read=1;
+        UPDATE insight_grants SET can_read=true;
         INSERT INTO insight_grants (agent_id,client_id,project_id,can_read) VALUES
-            ('insight','client-a','project-other',1), ('insight','client-b','project-b',1);
+            ('insight','client-a','project-other',true), ('insight','client-b','project-b',true);
     ",
     )
     .execute(&f.client.pool)
@@ -114,7 +114,7 @@ async fn confirmed_context_persists_after_reopen_and_excludes_other_scopes() {
         ),
     ] {
         let revision = format!("v-{id}");
-        sqlx::query("INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES (?,?,'decision',?,?,?,?,1,?)")
+        sqlx::query("INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES ($1,$2,'decision',$3,$4,$5,$6,1,$7)")
             .bind(id)
             .bind(wiki)
             .bind(id)
@@ -125,7 +125,7 @@ async fn confirmed_context_persists_after_reopen_and_excludes_other_scopes() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO revisions(id,record_id,parent_revision_id,body_markdown,author_id,created_at,epistemic_kind) VALUES (?,?,NULL,?,'one','2026-11-21',?)")
+        sqlx::query("INSERT INTO revisions(id,record_id,parent_revision_id,body_markdown,author_id,created_at,epistemic_kind) VALUES ($1,$2,NULL,$3,'one','2026-11-21',$4)")
             .bind(&revision)
             .bind(id)
             .bind(format!("Synthetic {id}"))
@@ -133,7 +133,7 @@ async fn confirmed_context_persists_after_reopen_and_excludes_other_scopes() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO source_references (revision_id,source_id) VALUES (?,?)")
+        sqlx::query("INSERT INTO source_references (revision_id,source_id) VALUES ($1,$2)")
             .bind(&revision)
             .bind(source)
             .execute(&mut *tx)
@@ -178,7 +178,7 @@ async fn empty_denied_revoked_and_failed_are_not_interchangeable() {
         context(&f, "client_id=client-a&project_id=missing", true).await
     );
 
-    sqlx::query("UPDATE insight_grants SET can_read=1,can_write=0")
+    sqlx::query("UPDATE insight_grants SET can_read = true,can_write = false")
         .execute(&f.client.pool)
         .await
         .unwrap();
@@ -202,7 +202,7 @@ async fn empty_denied_revoked_and_failed_are_not_interchangeable() {
     );
     assert_eq!(f.post(Fixture::payload(), verified).await.status, 403);
 
-    sqlx::query("UPDATE insight_grants SET can_read=0")
+    sqlx::query("UPDATE insight_grants SET can_read = false")
         .execute(&f.client.pool)
         .await
         .unwrap();

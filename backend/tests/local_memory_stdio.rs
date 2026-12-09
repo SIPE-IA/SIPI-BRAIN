@@ -1,19 +1,17 @@
+mod common;
+
+use common::postgres::IsolatedTestDb;
 use serde_json::{Value, json};
 use std::{
     io::Write,
     process::{Command, Stdio},
 };
 
-fn invoke(dir: &std::path::Path, input: Value) -> Value {
-    let init = Command::new(env!("CARGO_BIN_EXE_sipibrain"))
-        .arg("init-db")
-        .env("SIPIBRAIN_DATA_DIR", dir)
-        .output()
-        .unwrap();
-    assert!(init.status.success());
+fn invoke(dsn: &str, input: Value) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_sipibrain"))
         .args(["memory-local-stdio", "--principal", "insight-local"])
-        .env("SIPIBRAIN_DATA_DIR", dir)
+        .env("SIPIBRAIN_DATABASE_URL", dsn)
+        .env_remove("SIPIBRAIN_DATA_DIR")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -29,11 +27,11 @@ fn invoke(dir: &std::path::Path, input: Value) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-#[test]
-fn verified_identity_without_scope_grant_is_denied() {
-    let dir = tempfile::tempdir().unwrap();
+#[tokio::test]
+async fn verified_identity_without_scope_grant_is_denied() {
+    let (db, _pool) = IsolatedTestDb::new_migrated().await;
     let result = invoke(
-        dir.path(),
+        &db.dsn,
         json!({
             "method": "GET",
             "path": "/api/agent-memory/v1/context?client_id=client-a&project_id=project-a",
@@ -46,11 +44,11 @@ fn verified_identity_without_scope_grant_is_denied() {
     );
 }
 
-#[test]
-fn private_dispatcher_cannot_reach_human_routes() {
-    let dir = tempfile::tempdir().unwrap();
+#[tokio::test]
+async fn private_dispatcher_cannot_reach_human_routes() {
+    let (db, _pool) = IsolatedTestDb::new_migrated().await;
     let result = invoke(
-        dir.path(),
+        &db.dsn,
         json!({"method":"GET","path":"/api/session","body":null}),
     );
     assert_eq!(result["status"], 404);

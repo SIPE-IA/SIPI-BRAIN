@@ -1,6 +1,6 @@
 # Validación 006 — Guía de ensayo
 
-**Estado:** Fase 1–3 (`T001`–`T014`, esquema PostgreSQL `0001`–`0005` e importador aislado `sipibrain-migrate` / US1) verificadas localmente contra PostgreSQL 18.7 + pgvector 0.8.7 descartable en Docker; US2 (`T015`–`T021`), US3 (`T022`–`T033`) y cierre integrado (`T034`–`T036`) pendientes. Usar PostgreSQL 18 con pgvector, Rust según Cargo, Node según `frontend/package.json`, y un origen SQLite sintético. No apuntar la guía a una base o un agente real.
+**Estado:** Fases 1–4 (`T001`–`T021`: esquema PostgreSQL `0001`–`0005`, importador aislado `sipibrain-migrate` / US1 y migración completa del runtime principal a PostgreSQL sin SQLite / US2) verificadas localmente contra PostgreSQL 18.7 + pgvector 0.8.7 descartable en Docker; US3 (`T022`–`T033`, búsqueda semántica) y cierre integrado (`T034`–`T036`) pendientes. Usar PostgreSQL 18 con pgvector, Rust según Cargo, Node según `frontend/package.json`, y un origen SQLite sintético. No apuntar la guía a una base o un agente real.
 
 ## Preparar destinos aislados
 
@@ -53,6 +53,24 @@ cargo test --manifest-path backend/migrate/Cargo.toml -- --nocapture --test-thre
   - Recuperación pre-corte en SQLite (integridad + purga de sesiones): `15 ms`
   - Recuperación post-corte en PostgreSQL (pausa de escritores + conciliación con registro externo + reapertura): `73 ms`
 - Pendiente de repetir con los canales HTTP, CLI, seed y agentes completos en `T034` una vez completada US2.
+
+### Evidencia verificada de US2 (`T015`–`T021`, 2026-12-09)
+
+Operación vigente del servicio (sin archivo SQLite ni `SIPIBRAIN_DATA_DIR`; destino exclusivamente por `SIPIBRAIN_DATABASE_URL`):
+
+```powershell
+$env:SIPIBRAIN_DATABASE_URL = "postgresql://<role>:<password>@127.0.0.1:<port>/<db>?sslmode=disable"
+cargo run --manifest-path backend/Cargo.toml --bin sipibrain -- init-db
+cargo run --manifest-path backend/Cargo.toml --bin sipibrain -- serve --bind 127.0.0.1:8080 --static-dir frontend/dist
+```
+
+Comprobaciones ejecutadas en verde sobre PostgreSQL 18.7 + pgvector 0.8.7 descartable en loopback:
+
+- `cargo tree --manifest-path backend/Cargo.toml --all-features | Select-String -Pattern 'sqlite'`: salida vacía (cero dependencias SQLite en `backend/Cargo.toml`). La lectura en solo lectura del registro externo de SIPI Nexus (`backend/src/nexus_registry.rs`, Spec `008`) permanece aislada de la BD operativa de SIPI-brain.
+- `node --test scripts/dev.test.mjs`: 3/3 en verde (incluye rechazo de `dev-backend` sin `SIPIBRAIN_DATABASE_URL` y sin crear archivos SQLite).
+- `cargo test --manifest-path backend/Cargo.toml --all-features`: 38/38 suites de integración en verde (incluidas `server_startup` 4/4 con rol `runtime` sin DDL y fallo sin secretos ante DSN ausente o falta de `vector`, `postgres_parity` 2/2 en base vacía y en copia migrada con `sipibrain-migrate` exigiendo reautenticación, `postgres_concurrency` 3/3 con bloqueo `pg_advisory_xact_lock`, `agent_onboarding_real_contract` mTLS sintético 1/1, `local_memory_stdio` 2/2, `seed_pilot` 2/2, `nexus_agent_detection` 3/3, `insight_memory_contract` 10/10, `exchange_contract` 8/8, `wiki_admin` 4/4).
+- `python -m py_compile scripts/local_memory_mtls.py`: sin errores (pasa `SIPIBRAIN_DATABASE_URL` sin `--data-dir` ni `sipibrain.db`).
+- Comprobaciones no ejecutadas aquí (fuera del alcance de US2): prueba opt-in `windows_vault::fictitious_credential_persists_after_reopening_the_adapter_and_is_cleaned_up` (`#[ignore]`), pruebas de integración contra un primario real externo y ensayo integrado final con búsqueda semántica (`US3` / `T034`).
 
 ## Ensayar búsqueda semántica
 

@@ -138,7 +138,7 @@ async fn activity_is_bounded_ordered_and_storage_failure_is_not_empty() {
         ('non-contribution','insight','admin','maintenance_updated','private-ref','2026-01-01T00:00:59Z')")
         .execute(&admin.pool).await.unwrap();
     for i in 0..10 {
-        sqlx::query("INSERT INTO wiki_events(id,wiki_id,actor_id,action,reference_id,created_at) VALUES (?,'insight','two','source_created','private-ref','2026-01-01T00:00:10Z')")
+        sqlx::query("INSERT INTO wiki_events(id,wiki_id,actor_id,action,reference_id,created_at) VALUES ($1,'insight','two','source_created','private-ref','2026-01-01T00:00:10Z')")
             .bind(format!("fixture-{i}")).execute(&admin.pool).await.unwrap();
     }
     assert_eq!(

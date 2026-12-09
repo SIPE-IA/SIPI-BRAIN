@@ -6,7 +6,7 @@ description: "Tareas de implementación de la feature 006"
 
 **Entrada:** [plan](plan.md), [especificación](spec.md), [investigación](research.md), [modelo](data-model.md), contratos de [migración](contracts/migration.md) y [búsqueda](contracts/semantic-search.md), y [guía de validación](quickstart.md).
 **Rama:** `006-migrate-postgres-pgvector` (sincronizada con `main` hasta migración `0021`). **Baseline:** `0bd7dd2`.
-**Estado:** En progreso — Fases 1–3 (`T001`–`T014`, 14/36) verificadas; US2 (`T015`–`T021`), US3 (`T022`–`T033`) y cierre (`T034`–`T036`) pendientes.
+**Estado:** En progreso — Fases 1–4 (`T001`–`T021`, 21/36, MVP operativo US1 + US2) verificadas; US3 (`T022`–`T033`, búsqueda semántica) y cierre (`T034`–`T036`) pendientes.
 
 `[P]` indica que el trabajo puede ejecutarse en paralelo con el par identificado, una vez cumplidos sus prerrequisitos y sin compartir archivos. Las rutas son relativas a la raíz; los archivos nuevos se crean donde se indica. Para cambios de comportamiento: observar RED antes del cambio, GREEN después y comparar con el baseline los resultados no modificados deliberadamente.
 
@@ -48,16 +48,16 @@ description: "Tareas de implementación de la feature 006"
 
 ### Pruebas primero
 
-- [ ] T015 [P] [US2] En `backend/tests/server_startup.rs` y `scripts/dev.test.mjs`, escribir pruebas RED de instalación vacía y arranque sin SQLite; comprobar diagnóstico sin secretos con DSN ausente o extensión faltante.
-- [ ] T016 [P] [US2] En `backend/tests/postgres_parity.rs` y `backend/tests/postgres_concurrency.rs`, escribir pruebas RED de CHECK/FK, autenticación y asignaciones, listados con orden/nulos/errores iguales, alta única, conflicto pendiente, idempotencia concurrente y recibos; incluir reautenticación y denegación después del corte.
+- [X] T015 [P] [US2] En `backend/tests/server_startup.rs` y `scripts/dev.test.mjs`, escribir pruebas RED de instalación vacía y arranque sin SQLite; comprobar diagnóstico sin secretos con DSN ausente o extensión faltante.
+- [X] T016 [P] [US2] En `backend/tests/postgres_parity.rs` y `backend/tests/postgres_concurrency.rs`, escribir pruebas RED de CHECK/FK, autenticación y asignaciones, listados con orden/nulos/errores iguales, alta única, conflicto pendiente, idempotencia concurrente y recibos; incluir reautenticación y denegación después del corte.
 
 ### Implementación
 
-- [ ] T017 [US2] Portar SQLx a PostgreSQL en `backend/Cargo.toml`, `backend/Cargo.lock`, `backend/src/config.rs` y `backend/src/db.rs`; requerir DSN y extensión, separar inicialización/ejecución y definir el bloqueo transaccional de escritores de negocio. No inferir éxito o reintentar a ciegas ante un commit de estado incierto.
-- [ ] T018 [US2] Migrar identidad, sesiones y acceso en `backend/src/auth.rs`, `backend/src/access.rs` y `backend/src/api.rs`; usar `PostgresStore`, instalar su esquema durante inicialización y mantener verificación de contraseña, cookies/CSRF y asignaciones vigentes. No trasladar IDs de sesión.
-- [ ] T019 [US2] Portar las operaciones de negocio, validación de relaciones y consultas en `backend/src/services.rs`, `backend/src/integrations.rs` y `backend/src/insight_memory.rs`; aplicar el mismo bloqueo a todos los escritores, preservar agregados, tipos/errores observables y no hacer llamadas externas bajo el bloqueo.
-- [ ] T020 [US2] Portar `init-db`, alta, seed, servidor y stdio en `backend/src/main.rs`, `backend/src/pilot.rs`, `backend/src/local_memory_stdio.rs`, `scripts/local_memory_mtls.py` y `scripts/dev.mjs`; quitar dependencia del archivo legado sin cambiar `/context` ni `/records`. Actualizar ayuda y operación en `specs/006-migrate-postgres-pgvector/quickstart.md`.
-- [ ] T021 [US2] Pasar los fixtures SQL de `backend/tests/common/` y las suites con SQLite de `backend/tests/` a PostgreSQL; verificar T015–T016 y las suites existentes, incluido el mTLS sintético, en destino limpio y en una copia migrada con T013. Documentar en `specs/006-migrate-postgres-pgvector/quickstart.md` cualquier comprobación no ejecutada; no completar pruebas de integración real fuera del alcance.
+- [X] T017 [US2] Portar SQLx a PostgreSQL en `backend/Cargo.toml`, `backend/Cargo.lock`, `backend/src/config.rs` y `backend/src/db.rs`; requerir DSN y extensión, separar inicialización/ejecución y definir el bloqueo transaccional de escritores de negocio. No inferir éxito o reintentar a ciegas ante un commit de estado incierto.
+- [X] T018 [US2] Migrar identidad, sesiones y acceso en `backend/src/auth.rs`, `backend/src/access.rs` y `backend/src/api.rs`; usar `PostgresStore`, instalar su esquema durante inicialización y mantener verificación de contraseña, cookies/CSRF y asignaciones vigentes. No trasladar IDs de sesión.
+- [X] T019 [US2] Portar las operaciones de negocio, validación de relaciones y consultas en `backend/src/services.rs`, `backend/src/integrations.rs` y `backend/src/insight_memory.rs`; aplicar el mismo bloqueo a todos los escritores, preservar agregados, tipos/errores observables y no hacer llamadas externas bajo el bloqueo.
+- [X] T020 [US2] Portar `init-db`, alta, seed, servidor y stdio en `backend/src/main.rs`, `backend/src/pilot.rs`, `backend/src/local_memory_stdio.rs`, `scripts/local_memory_mtls.py` y `scripts/dev.mjs`; quitar dependencia del archivo legado sin cambiar `/context` ni `/records`. Actualizar ayuda y operación en `specs/006-migrate-postgres-pgvector/quickstart.md`.
+- [X] T021 [US2] Pasar los fixtures SQL de `backend/tests/common/` y las suites con SQLite de `backend/tests/` a PostgreSQL; verificar T015–T016 y las suites existentes, incluido el mTLS sintético, en destino limpio y en una copia migrada con T013. Documentar en `specs/006-migrate-postgres-pgvector/quickstart.md` cualquier comprobación no ejecutada; no completar pruebas de integración real fuera del alcance.
 
 ## Fase 5: US3 — Recuperar conocimiento por significado dentro del ámbito autorizado (P2)
 

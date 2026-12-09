@@ -35,20 +35,23 @@ async fn default_app_never_authenticates_asserted_agent_identity_or_human_sessio
 #[tokio::test]
 async fn technical_author_cannot_open_human_session() {
     let mut f = Fixture::new().await;
-    let activate = sqlx::query("UPDATE users SET active=1 WHERE id='insight-author'")
+    let activate = sqlx::query("UPDATE users SET active = true WHERE id='insight-author'")
         .execute(&f.client.pool)
         .await;
-    assert!(
-        activate
-            .unwrap_err()
-            .to_string()
-            .contains("technical author cannot sign in")
+    let activate_err = activate.unwrap_err();
+    assert_eq!(
+        activate_err
+            .as_database_error()
+            .and_then(|e| e.code())
+            .as_deref(),
+        Some("23514"),
+        "expected users_technical_author_inactive check violation: {activate_err}"
     );
-    let active: i64 = sqlx::query_scalar("SELECT active FROM users WHERE id='insight-author'")
+    let active: bool = sqlx::query_scalar("SELECT active FROM users WHERE id='insight-author'")
         .fetch_one(&f.client.pool)
         .await
         .unwrap();
-    assert_eq!(active, 0);
+    assert!(!active);
     f.client.session().await;
     let reply = f
         .client
@@ -85,7 +88,7 @@ async fn denied_scopes_and_revocation_leave_storage_unchanged() {
         assert_eq!(reply.status, 403);
         assert_eq!(reply.body["code"], "forbidden");
     }
-    sqlx::query("UPDATE insight_grants SET can_write=0, can_read=1 WHERE agent_id='insight'")
+    sqlx::query("UPDATE insight_grants SET can_write = false, can_read = true WHERE agent_id='insight'")
         .execute(&f.client.pool)
         .await
         .unwrap();
@@ -184,7 +187,7 @@ async fn concurrent_replay_binds_one_task_and_revocation_denies_replay() {
     }
     assert_eq!(f.receipt_count().await, 1);
     let before = f.client.business_snapshot().await;
-    sqlx::query("UPDATE insight_grants SET can_write=0 WHERE agent_id='insight'")
+    sqlx::query("UPDATE insight_grants SET can_write = false WHERE agent_id='insight'")
         .execute(&f.client.pool)
         .await
         .unwrap();
@@ -200,7 +203,7 @@ async fn inactive_human_cannot_be_bound_or_reclassified_as_technical_author() {
         .execute(&f.client.pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE users SET active=0 WHERE id='two'")
+    sqlx::query("UPDATE users SET active = false WHERE id='two'")
         .execute(&f.client.pool)
         .await
         .unwrap();
@@ -211,12 +214,12 @@ async fn inactive_human_cannot_be_bound_or_reclassified_as_technical_author() {
         binding.is_err(),
         "an inactive human must not be bound as a service author"
     );
-    let promote = sqlx::query("UPDATE users SET insight_technical_author=1 WHERE id='two'")
+    let promote = sqlx::query("UPDATE users SET insight_technical_author = true WHERE id='two'")
         .execute(&f.client.pool)
         .await;
     assert!(promote.is_err(), "an existing account must not be retagged");
     let technical: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM users WHERE insight_technical_author=1 AND active=0",
+        "SELECT count(*) FROM users WHERE insight_technical_author = true AND active = false",
     )
     .fetch_one(&f.client.pool)
     .await
@@ -233,7 +236,12 @@ async fn source_cap_and_duplicate_rejection_precede_the_write_lock() {
         SELECT 'batch-'||n,'insight','Synthetic source','hash-'||n,'fixture','fixture-'||n,'project-a','one','2026-11-21' FROM seq;
     ").execute(&f.client.pool).await.unwrap();
     let baseline = f.client.business_snapshot().await;
-    let lock = f.client.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let mut lock = f.client.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(sipibrain::db::BUSINESS_WRITE_LOCK_KEY)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
     let mut payload = Fixture::payload();
     let mut references: Vec<_> = (1..=33).map(|n| format!("batch-{n}")).collect();
 
@@ -291,7 +299,7 @@ async fn hu3_citations_verify_direct_lookup_exact_project_permission_and_revocat
     assert_eq!(f.send("GET", &path, None, |_| {}).await.status, 401);
     assert_eq!(f.send("GET", &path, None, verified).await.status, 403);
 
-    sqlx::query("UPDATE insight_grants SET can_read = 1 WHERE agent_id = 'insight'")
+    sqlx::query("UPDATE insight_grants SET can_read = true WHERE agent_id = 'insight'")
         .execute(&f.client.pool)
         .await
         .unwrap();
@@ -395,8 +403,8 @@ async fn hu3_citations_verify_direct_lookup_exact_project_permission_and_revocat
 async fn hu4_revisions_disputes_and_pending_questions_preserve_history_and_scope() {
     let mut f = Fixture::new().await;
     sqlx::raw_sql(
-        "UPDATE insight_grants SET can_read = 1 WHERE agent_id = 'insight';
-         INSERT INTO insight_grants (agent_id,client_id,project_id,can_read) VALUES ('insight','client-a','project-other',1);
+        "UPDATE insight_grants SET can_read = true WHERE agent_id = 'insight';
+         INSERT INTO insight_grants (agent_id,client_id,project_id,can_read) VALUES ('insight','client-a','project-other',true);
          INSERT INTO original_sources (id,wiki_id,body,content_hash,origin_kind,origin_ref,project_id,contributor_id,received_at)
          VALUES ('source-a2','insight','Updated decision evidence A2','hash-a2','fixture','fixture-a2','project-a','one','2026-11-22');",
     )
@@ -616,7 +624,7 @@ async fn hu4_revisions_disputes_and_pending_questions_preserve_history_and_scope
 #[tokio::test]
 async fn hu5_task_usage_records_verified_models_nullable_tokens_and_enforces_human_scope() {
     let mut f = Fixture::new().await;
-    sqlx::query("UPDATE insight_grants SET can_read = 1 WHERE agent_id = 'insight'")
+    sqlx::query("UPDATE insight_grants SET can_read = true WHERE agent_id = 'insight'")
         .execute(&f.client.pool)
         .await
         .unwrap();

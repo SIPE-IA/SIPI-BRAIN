@@ -120,9 +120,14 @@ async fn concurrent_branches_are_preserved_idempotent_and_only_current_admin_can
 async fn busy_writer_times_out_without_success_or_partial_proposal() {
     let mut c = TestClient::knowledge().await;
     let base = c.record("base", vec![]).await;
-    let independent = sipibrain::db::open(&c.root.join("test.db")).await.unwrap();
+    let independent = c.db.open_pool().await;
     let before = c.business_snapshot().await;
-    let lock = independent.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let mut lock = independent.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(sipibrain::db::BUSINESS_WRITE_LOCK_KEY)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
     let started = std::time::Instant::now();
     let result = c
         .post(

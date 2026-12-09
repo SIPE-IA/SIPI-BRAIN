@@ -52,7 +52,7 @@ async fn a_fresh_conversation_recovers_own_context_and_mediated_rfds_after_reope
     assert_eq!(review.status, 201, "{}", review.body);
     drop(editor);
     c.pool.close().await;
-    let reopened = sipibrain::db::open(&c.root.join("test.db")).await.unwrap();
+    let reopened = c.db.open_pool().await;
     let request = alfa();
     let mut transport = Double::allowing(&request);
     transport.records = four_rfds();
