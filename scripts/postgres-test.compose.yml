@@ -1,0 +1,34 @@
+# Disposable local-only harness. Supply a unique project, free port, and synthetic credentials.
+name: ${SIPIBRAIN_TEST_PG_PROJECT:?Set a unique disposable Compose project name}
+services:
+  postgres:
+    # PostgreSQL 18.7 and pgvector 0.8.7, pinned to the published amd64/arm64 index.
+    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+    pull_policy: never
+    environment:
+      POSTGRES_DB: sipibrain_test
+      POSTGRES_USER: sipibrain_test_provision
+      POSTGRES_PASSWORD: ${SIPIBRAIN_TEST_PG_PROVISION_PASSWORD:?Set a synthetic provision password}
+      SIPIBRAIN_TEST_PG_MIGRATOR_PASSWORD: ${SIPIBRAIN_TEST_PG_MIGRATOR_PASSWORD:?Set a synthetic migrator password}
+      SIPIBRAIN_TEST_PG_RUNTIME_PASSWORD: ${SIPIBRAIN_TEST_PG_RUNTIME_PASSWORD:?Set a synthetic runtime password}
+    ports:
+      - target: 5432
+        published: "${SIPIBRAIN_TEST_PG_PORT:?Set a free loopback test port}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./postgres-test-init.sql:/docker-entrypoint-initdb.d/10-sipibrain-test.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$POSTGRES_PASSWORD" psql -X -h 127.0.0.1
+          --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" -qAt
+          --command "SELECT 1 FROM pg_extension WHERE extname = 'vector' AND extversion = '0.8.7'
+          AND current_setting('server_version_num') = '180007'" | grep -qx 1
+      interval: 2s
+      timeout: 5s
+      retries: 30
+volumes:
+  postgres-data:

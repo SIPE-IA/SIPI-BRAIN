@@ -24,7 +24,7 @@ fn input(name: &str) -> SecretInput {
     }
 }
 async fn state(c: &TestClient, name: &str) -> String {
-    sqlx::query_scalar("SELECT state FROM secret_reservations WHERE creator_id='one' AND name=?")
+    sqlx::query_scalar("SELECT state FROM secret_reservations WHERE creator_id='one' AND name=$1")
         .bind(name)
         .fetch_one(&c.pool)
         .await
@@ -72,14 +72,21 @@ async fn distinguishes_definite_failure_uncertain_write_and_lost_confirmation_wi
     let repeated = create_secret(&c.pool, &u, Some(uncertain.clone()), input("unknown")).await;
     assert!(matches!(repeated,Err(e) if matches!(e.0,ErrorCode::SecretNameUnavailable)));
     assert_eq!(uncertain.writes(), 1);
-    sqlx::query("CREATE TRIGGER stop_confirmation BEFORE UPDATE ON secret_reservations WHEN NEW.state='created' BEGIN SELECT RAISE(ABORT,'synthetic confirmation failure'); END")
-        .execute(&c.pool).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_stop_confirmation() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'synthetic confirmation failure' USING ERRCODE = '23514'; END; $$;
+         CREATE TRIGGER stop_confirmation BEFORE UPDATE ON secret_reservations
+         FOR EACH ROW WHEN (NEW.state = 'created') EXECUTE FUNCTION test_stop_confirmation();",
+    )
+    .execute(&c.pool)
+    .await
+    .unwrap();
     let stored = Arc::new(Double::new(VaultWrite::Written, Some(true)));
     let confirmation =
         create_secret(&c.pool, &u, Some(stored.clone()), input("commit-failure")).await;
     assert!(matches!(confirmation,Err(e) if matches!(e.0,ErrorCode::CreationIndeterminate)));
     assert_eq!(state(&c, "commit-failure").await, "indeterminate");
-    sqlx::query("DROP TRIGGER stop_confirmation")
+    sqlx::query("DROP TRIGGER stop_confirmation ON secret_reservations")
         .execute(&c.pool)
         .await
         .unwrap();

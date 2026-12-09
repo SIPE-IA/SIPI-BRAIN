@@ -1,11 +1,12 @@
-use crate::insight_memory::{VerifiedInsightAgent, router};
+use crate::insight_memory::{VerifiedInsightAgent, private_router_with_semantic};
+use crate::semantic_search::SemanticRuntime;
 use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, Uri, header},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::io::{BufRead, Read, Write};
 use tower::ServiceExt;
 
@@ -14,6 +15,7 @@ const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
 const CONTEXT: &str = "/api/agent-memory/v1/context";
 const RECORDS: &str = "/api/agent-memory/v1/records";
 const PENDING_QUESTIONS: &str = "/api/agent-memory/v1/pending-questions";
+const SEMANTIC_SEARCH: &str = "/api/agent-memory/v1/semantic-search";
 const RECORDS_PREFIX: &str = "/api/agent-memory/v1/records/";
 const TASKS_PREFIX: &str = "/api/agent-memory/v1/tasks/";
 
@@ -34,7 +36,7 @@ struct Envelope {
 }
 
 /// Accept one request from the private gateway's inherited stdio pipes only.
-pub async fn serve_once(pool: SqlitePool, principal: String) -> Result<(), String> {
+pub async fn serve_once(pool: PgPool, principal: String) -> Result<(), String> {
     let valid = principal.len() <= 128
         && principal
             .as_bytes()
@@ -66,7 +68,7 @@ pub async fn serve_once(pool: SqlitePool, principal: String) -> Result<(), Strin
     Ok(())
 }
 
-async fn dispatch(pool: SqlitePool, principal: String, input: Envelope) -> Value {
+async fn dispatch(pool: PgPool, principal: String, input: Envelope) -> Value {
     let Ok(uri) = input.path.parse::<Uri>() else {
         return error(400, "invalid_input");
     };
@@ -100,6 +102,11 @@ async fn dispatch(pool: SqlitePool, principal: String, input: Envelope) -> Value
         ("POST", PENDING_QUESTIONS) if uri.query().is_none() && input.body.is_object() => (
             Method::POST,
             "/pending-questions".to_owned(),
+            Body::from(input.body.to_string()),
+        ),
+        ("POST", SEMANTIC_SEARCH) if uri.query().is_none() && input.body.is_object() => (
+            Method::POST,
+            "/semantic-search".to_owned(),
             Body::from(input.body.to_string()),
         ),
         ("POST", path)
@@ -151,7 +158,9 @@ async fn dispatch(pool: SqlitePool, principal: String, input: Envelope) -> Value
     request
         .extensions_mut()
         .insert(VerifiedInsightAgent(principal));
-    let Ok(response) = router(pool).oneshot(request).await;
+    let Ok(response) = private_router_with_semantic(pool, SemanticRuntime::default())
+        .oneshot(request)
+        .await;
     let (parts, body) = response.into_parts();
     let Ok(bytes) = to_bytes(body, RESPONSE_LIMIT).await else {
         return error(500, "internal_error");

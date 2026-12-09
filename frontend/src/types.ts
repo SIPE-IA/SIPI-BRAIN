@@ -350,6 +350,17 @@ export interface InsightTaskUsage {
   total_tokens: number | null
 }
 
+export interface SemanticSearchHit {
+  record_id: string
+  revision_id: string
+  title: string
+  source_ids: string[]
+}
+
+export interface SemanticSearchResponse {
+  results: SemanticSearchHit[]
+}
+
 export type ActiveSelection =
   | null
   | { kind: 'llmwiki'; wikiId: string; companyId: string | null }

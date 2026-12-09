@@ -4,10 +4,11 @@ use common::TestClient;
 use serde_json::json;
 use std::process::Command;
 
-fn seed(root: &std::path::Path) {
+fn seed(dsn: &str) {
     let result = Command::new(env!("CARGO_BIN_EXE_sipibrain"))
         .args(["seed-pilot", "--synthetic"])
-        .env("SIPIBRAIN_DATA_DIR", root)
+        .env("SIPIBRAIN_DATABASE_URL", dsn)
+        .env_remove("SIPIBRAIN_DATA_DIR")
         .output()
         .unwrap();
     assert!(
@@ -21,50 +22,58 @@ fn seed(root: &std::path::Path) {
 #[tokio::test]
 async fn explicit_synthetic_seed_repeats_without_overwriting_accounts_or_edits() {
     let mut c = TestClient::knowledge().await;
-    sqlx::query("VACUUM INTO ?")
-        .bind(c.root.join("sipibrain.db").to_string_lossy().as_ref())
-        .execute(&c.pool)
-        .await
-        .unwrap();
-    c.pool.close().await;
-    c.pool = sipibrain::db::open(&c.root.join("sipibrain.db"))
-        .await
-        .unwrap();
-    c.router = sipibrain::api::application(c.pool.clone(), common::ORIGIN, &c.root)
-        .await
-        .unwrap();
-    let users_before: Vec<(String, String, String, i64, String)> =
-        sqlx::query_as("SELECT id,username,password_hash,active,role FROM users ORDER BY id")
+    let users_before: Vec<(String, String, String, bool, String)> =
+        sqlx::query_as("SELECT id,username,password_hash,active,role FROM users ORDER BY id COLLATE \"C\"")
             .fetch_all(&c.pool)
             .await
             .unwrap();
     let assignments_before = c.assignment_count().await;
-    seed(&c.root);
+    seed(&c.db.dsn);
     let records: i64 = sqlx::query_scalar("SELECT count(*) FROM records")
         .fetch_one(&c.pool)
         .await
         .unwrap();
     assert_eq!(records, 5);
-    let alfa:i64=sqlx::query_scalar("SELECT count(*) FROM records WHERE wiki_id='pilot-insight' AND project_id='pilot-project-alfa' AND kind='rfd'").fetch_one(&c.pool).await.unwrap();
-    let beta:i64=sqlx::query_scalar("SELECT count(*) FROM records WHERE wiki_id='pilot-insight' AND project_id='pilot-project-beta' AND kind='rfd'").fetch_one(&c.pool).await.unwrap();
-    let own_note:i64=sqlx::query_scalar("SELECT count(*) FROM records WHERE wiki_id='pilot-estimador' AND project_id='pilot-project-alfa' AND kind='note'").fetch_one(&c.pool).await.unwrap();
+    let alfa: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM records WHERE wiki_id='pilot-insight' AND project_id='pilot-project-alfa' AND kind='rfd'",
+    )
+    .fetch_one(&c.pool)
+    .await
+    .unwrap();
+    let beta: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM records WHERE wiki_id='pilot-insight' AND project_id='pilot-project-beta' AND kind='rfd'",
+    )
+    .fetch_one(&c.pool)
+    .await
+    .unwrap();
+    let own_note: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM records WHERE wiki_id='pilot-estimador' AND project_id='pilot-project-alfa' AND kind='note'",
+    )
+    .fetch_one(&c.pool)
+    .await
+    .unwrap();
     assert_eq!((alfa, beta, own_note), (3, 1, 1));
     assert_eq!(
         c.assignment_count().await,
         assignments_before,
         "seed must not grant application users access"
     );
-    let users_after:Vec<(String,String,String,i64,String)>=sqlx::query_as("SELECT id,username,password_hash,active,role FROM users WHERE id!='pilot-fixture-author' ORDER BY id").fetch_all(&c.pool).await.unwrap();
+    let users_after: Vec<(String, String, String, bool, String)> = sqlx::query_as(
+        "SELECT id,username,password_hash,active,role FROM users WHERE id!='pilot-fixture-author' ORDER BY id COLLATE \"C\"",
+    )
+    .fetch_all(&c.pool)
+    .await
+    .unwrap();
     assert_eq!(users_after, users_before);
-    let fixture: (i64, String) =
+    let fixture: (bool, String) =
         sqlx::query_as("SELECT active,password_hash FROM users WHERE id='pilot-fixture-author'")
             .fetch_one(&c.pool)
             .await
             .unwrap();
-    assert_eq!(fixture.0, 0, "synthetic authors cannot log in");
+    assert!(!fixture.0, "synthetic authors cannot log in");
     assert!(fixture.1.starts_with("$argon2id$"));
     let before = c.business_snapshot().await;
-    seed(&c.root);
+    seed(&c.db.dsn);
     assert_eq!(c.business_snapshot().await, before);
     c.session().await;
     c.login("admin").await;
@@ -89,9 +98,17 @@ async fn explicit_synthetic_seed_repeats_without_overwriting_accounts_or_edits()
         "/api/wikis/pilot-insight/records/{}/proposals",
         record["id"].as_str().unwrap()
     );
-    assert_eq!(c.post(&path,json!({"submission_id":uuid::Uuid::new_v4().to_string(),"base_revision_id":record["head_revision_id"],"body_markdown":"A programmer-edited synthetic requirement","epistemic_kind":"decision","source_ids":[]})).await.status,201);
+    assert_eq!(
+        c.post(
+            &path,
+            json!({"submission_id":uuid::Uuid::new_v4().to_string(),"base_revision_id":record["head_revision_id"],"body_markdown":"A programmer-edited synthetic requirement","epistemic_kind":"decision","source_ids":[]})
+        )
+        .await
+        .status,
+        201
+    );
     let before = c.business_snapshot().await;
-    seed(&c.root);
+    seed(&c.db.dsn);
     assert_eq!(
         c.business_snapshot().await,
         before,
@@ -112,25 +129,15 @@ async fn explicit_synthetic_seed_repeats_without_overwriting_accounts_or_edits()
         }
     }
     c.pool.close().await;
-    eprintln!(
-        "browser-fixture-db: {}",
-        c.root.join("sipibrain.db").display()
-    );
 }
 
-#[test]
-fn seed_requires_explicit_synthetic_flag_before_creating_data() {
-    let root = tempfile::Builder::new()
-        .prefix("sipibrain-seed-refusal-")
-        .tempdir()
-        .unwrap()
-        .keep();
-    eprintln!("scratch: {}", root.display());
+#[tokio::test]
+async fn seed_requires_explicit_synthetic_flag_before_creating_data() {
+    let db = common::postgres::IsolatedTestDb::new_uninitialized(true).await;
     let result = Command::new(env!("CARGO_BIN_EXE_sipibrain"))
         .arg("seed-pilot")
-        .env("SIPIBRAIN_DATA_DIR", root.join("data"))
+        .env("SIPIBRAIN_DATABASE_URL", &db.dsn)
         .output()
         .unwrap();
     assert!(!result.status.success());
-    assert!(!root.join("data").exists());
 }

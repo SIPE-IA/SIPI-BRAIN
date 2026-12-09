@@ -9,7 +9,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::{PgConnection, PgPool};
 use std::collections::HashSet;
 
 use crate::{
@@ -70,7 +70,7 @@ struct TaskUsageInput {
     total_tokens: Option<i64>,
 }
 
-pub(crate) fn router(pool: SqlitePool) -> Router {
+pub(crate) fn router(pool: PgPool) -> Router {
     Router::new()
         .route("/records", post(save))
         .route("/records/{record_id}", get(get_record_citation))
@@ -79,6 +79,36 @@ pub(crate) fn router(pool: SqlitePool) -> Router {
         .route("/tasks/{task_id}/usage", put(record_task_usage))
         .route("/context", get(context))
         .with_state(pool)
+}
+
+/// Private router used exclusively by the mTLS -> stdio channel (`local_memory_stdio.rs`).
+/// Mounts `/semantic-search` ONLY on the private agent channel, never on the public HTTP router.
+pub fn private_router_with_semantic(
+    pool: PgPool,
+    semantic: crate::semantic_search::SemanticRuntime,
+) -> Router {
+    let semantic_route = Router::new()
+        .route("/semantic-search", post(agent_semantic_search_handler))
+        .with_state((pool.clone(), semantic));
+    router(pool).merge(semantic_route)
+}
+
+async fn agent_semantic_search_handler(
+    State((pool, runtime)): State<(PgPool, crate::semantic_search::SemanticRuntime)>,
+    agent: Option<Extension<VerifiedInsightAgent>>,
+    payload: Result<Json<crate::semantic_search::AgentSemanticSearchInput>, JsonRejection>,
+) -> Result<
+    (
+        [(header::HeaderName, &'static str); 1],
+        Json<crate::semantic_search::SemanticSearchResponse>,
+    ),
+    ApiError,
+> {
+    let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
+    let Json(input) = payload.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    let response =
+        crate::semantic_search::agent_semantic_search(&pool, &runtime, &agent.0, input).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)))
 }
 
 fn validate_source_list(sources: &[String]) -> Result<(), ApiError> {
@@ -107,7 +137,7 @@ fn payload_fingerprint(value: impl Serialize) -> Result<String, ApiError> {
 }
 
 async fn authority(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     agent: &VerifiedInsightAgent,
     client_id: &str,
     project_id: &str,
@@ -115,15 +145,15 @@ async fn authority(
 ) -> Result<(String, String), ApiError> {
     sqlx::query_as(
         "SELECT w.id, p.author_id FROM insight_principals p
-         JOIN agents a ON a.id=p.agent_id AND a.active=1
-         JOIN users u ON u.id=p.author_id AND u.active=0 AND u.insight_technical_author=1
+         JOIN agents a ON a.id=p.agent_id AND a.active = true
+         JOIN users u ON u.id=p.author_id AND u.active = false AND u.insight_technical_author = true
          JOIN wikis w ON w.agent_id=a.id
          JOIN insight_grants g ON g.agent_id=a.id
          JOIN projects pr ON pr.id=g.project_id AND pr.client_id=g.client_id
-         WHERE a.id=? AND g.client_id=? AND g.project_id=?
-           AND CASE WHEN ? IS NULL THEN g.can_read=1 ELSE g.can_write=1 AND EXISTS (
+         WHERE a.id=$1 AND g.client_id=$2 AND g.project_id=$3
+           AND CASE WHEN $4::text IS NULL THEN g.can_read = true ELSE g.can_write = true AND EXISTS (
                SELECT 1 FROM insight_tasks t WHERE t.agent_id=a.id AND t.wiki_id=w.id
-                AND t.client_id=g.client_id AND t.project_id=g.project_id AND t.id=?
+                AND t.client_id=g.client_id AND t.project_id=g.project_id AND t.id=$5
            ) END",
     )
     .bind(&agent.0)
@@ -137,12 +167,12 @@ async fn authority(
 }
 
 async fn verify_project_sources(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     wiki: &str,
     project_id: &str,
     source_ids: &[String],
 ) -> Result<(), ApiError> {
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+    let mut query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
         "SELECT count(*) FROM original_sources WHERE wiki_id=",
     );
     query
@@ -166,7 +196,7 @@ async fn verify_project_sources(
 /// permission granted by a designated SIPECOM permission manager.
 /// Denies uniformly with `404 not_found` without revealing resource existence.
 async fn require_human_insight_scope_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     user_id: &str,
     wiki_id: &str,
     client_id: &str,
@@ -178,14 +208,14 @@ async fn require_human_insight_scope_on(
             SELECT 1 FROM insight_human_project_permissions p
             JOIN company_permission_managers m ON m.user_id = p.granted_by
             JOIN users mu ON mu.id = m.user_id
-            WHERE p.user_id = ?1
-              AND p.wiki_id = ?2
-              AND p.client_id = ?3
-              AND p.project_id = ?4
-              AND p.active = 1
+            WHERE p.user_id = $1
+              AND p.wiki_id = $2
+              AND p.client_id = $3
+              AND p.project_id = $4
+              AND p.active = true
               AND p.revoked_at IS NULL
-              AND m.active = 1
-              AND mu.active = 1
+              AND m.active = true
+              AND mu.active = true
         )",
     )
     .bind(user_id)
@@ -201,7 +231,7 @@ async fn require_human_insight_scope_on(
 }
 
 pub async fn grant_human_project_permission(
-    pool: &SqlitePool,
+    pool: &PgPool,
     manager: &User,
     user_id: &str,
     wiki_id: &str,
@@ -222,9 +252,9 @@ pub async fn grant_human_project_permission(
         Box::pin(async move {
             access::require_company_permission_manager(conn, &manager_id).await?;
             let valid_scope: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM users WHERE id = ?1 AND active = 1)
-                    AND EXISTS(SELECT 1 FROM wikis WHERE id = ?2)
-                    AND EXISTS(SELECT 1 FROM projects WHERE id = ?3 AND client_id = ?4)",
+                "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND active = true)
+                    AND EXISTS(SELECT 1 FROM wikis WHERE id = $2)
+                    AND EXISTS(SELECT 1 FROM projects WHERE id = $3 AND client_id = $4)",
             )
             .bind(&user_id)
             .bind(&wiki_id)
@@ -238,12 +268,12 @@ pub async fn grant_human_project_permission(
             sqlx::query(
                 "INSERT INTO insight_human_project_permissions
                  (user_id, wiki_id, client_id, project_id, granted_by, granted_at, revoked_at, active)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, NULL, 1)
+                 VALUES($1, $2, $3, $4, $5, $6, NULL, true)
                  ON CONFLICT(user_id, wiki_id, client_id, project_id) DO UPDATE SET
                    granted_by = excluded.granted_by,
                    granted_at = excluded.granted_at,
                    revoked_at = NULL,
-                   active = 1",
+                   active = true",
             )
             .bind(&user_id)
             .bind(&wiki_id)
@@ -260,7 +290,7 @@ pub async fn grant_human_project_permission(
 }
 
 pub async fn revoke_human_project_permission(
-    pool: &SqlitePool,
+    pool: &PgPool,
     manager: &User,
     user_id: &str,
     wiki_id: &str,
@@ -282,8 +312,8 @@ pub async fn revoke_human_project_permission(
             access::require_company_permission_manager(conn, &manager_id).await?;
             sqlx::query(
                 "UPDATE insight_human_project_permissions
-                 SET active = 0, revoked_at = ?1
-                 WHERE user_id = ?2 AND wiki_id = ?3 AND client_id = ?4 AND project_id = ?5",
+                 SET active = false, revoked_at = $1
+                 WHERE user_id = $2 AND wiki_id = $3 AND client_id = $4 AND project_id = $5",
             )
             .bind(db::now())
             .bind(&user_id)
@@ -344,7 +374,7 @@ struct Context {
 }
 
 async fn context(
-    State(pool): State<SqlitePool>,
+    State(pool): State<PgPool>,
     agent: Option<Extension<VerifiedInsightAgent>>,
     query: Result<Query<ContextScope>, QueryRejection>,
 ) -> Result<([(header::HeaderName, &'static str); 1], Json<Context>), ApiError> {
@@ -354,12 +384,12 @@ async fn context(
     let (wiki, _) = authority(&mut tx, &agent, &scope.client_id, &scope.project_id, None).await?;
     let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT r.id, v.id, r.title, v.body_markdown, v.epistemic_kind,
-                json_group_array(s.id ORDER BY s.id)
+                COALESCE(json_agg(s.id ORDER BY s.id COLLATE \"C\"), '[]'::json)::text
          FROM records r
          JOIN revisions v ON v.id=r.head_revision_id AND v.record_id=r.id
          JOIN source_references f ON f.revision_id=v.id
          JOIN original_sources s ON s.id=f.source_id
-         WHERE r.wiki_id=? AND r.client_id=? AND r.project_id=? AND r.state='active'
+         WHERE r.wiki_id=$1 AND r.client_id=$2 AND r.project_id=$3 AND r.state='active'
            AND v.epistemic_kind IN ('verified_fact','decision')
            AND NOT EXISTS (
                SELECT 1 FROM insight_decision_disputes d
@@ -370,7 +400,7 @@ async fn context(
          GROUP BY r.id, v.id
          HAVING count(*)=sum(CASE WHEN s.wiki_id=r.wiki_id AND s.project_id=r.project_id
                                  THEN 1 ELSE 0 END)
-         ORDER BY r.id",
+         ORDER BY r.id COLLATE \"C\"",
     )
     .bind(&wiki)
     .bind(&scope.client_id)
@@ -381,7 +411,7 @@ async fn context(
     let question_rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
         "SELECT id, task_id, question_text, origin_ref, created_at
          FROM insight_pending_questions
-         WHERE wiki_id = ?1 AND client_id = ?2 AND project_id = ?3 AND state = 'pending'
+         WHERE wiki_id = $1 AND client_id = $2 AND project_id = $3 AND state = 'pending'
          ORDER BY created_at, id",
     )
     .bind(&wiki)
@@ -395,7 +425,7 @@ async fn context(
             "SELECT id, record_id, disputed_revision_id, original_source_ids,
                     contradicting_source_ids, note, created_at
              FROM insight_decision_disputes
-             WHERE wiki_id = ?1 AND client_id = ?2 AND project_id = ?3 AND state = 'open'
+             WHERE wiki_id = $1 AND client_id = $2 AND project_id = $3 AND state = 'open'
              ORDER BY created_at, id",
         )
         .bind(&wiki)
@@ -480,7 +510,7 @@ struct Saved {
 }
 
 async fn save(
-    State(pool): State<SqlitePool>,
+    State(pool): State<PgPool>,
     agent: Option<Extension<VerifiedInsightAgent>>,
     body: Result<Json<SaveInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Saved>), ApiError> {
@@ -522,7 +552,7 @@ async fn save(
             .await?;
             let record_id = detail.summary.id;
             sqlx::query(
-                "INSERT INTO insight_record_tasks (record_id,task_id,revision_id) VALUES (?,?,?)
+                "INSERT INTO insight_record_tasks (record_id,task_id,revision_id) VALUES ($1,$2,$3)
                  ON CONFLICT(record_id) DO NOTHING",
             )
             .bind(&record_id)
@@ -531,7 +561,7 @@ async fn save(
             .execute(&mut *conn)
             .await?;
             let (task, revision_id): (String, String) = sqlx::query_as(
-                "SELECT task_id, revision_id FROM insight_record_tasks WHERE record_id=?",
+                "SELECT task_id, revision_id FROM insight_record_tasks WHERE record_id=$1",
             )
             .bind(&record_id)
             .fetch_one(conn)
@@ -584,7 +614,7 @@ pub struct InsightCitationDetail {
 }
 
 async fn load_citation_detail_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     wiki_id: &str,
     client_id: &str,
     project_id: &str,
@@ -594,7 +624,7 @@ async fn load_citation_detail_on(
         "SELECT r.head_revision_id, r.title, v.body_markdown, v.epistemic_kind
          FROM records r
          JOIN revisions v ON v.id = r.head_revision_id AND v.record_id = r.id
-         WHERE r.id = ?1 AND r.wiki_id = ?2 AND r.client_id = ?3 AND r.project_id = ?4",
+         WHERE r.id = $1 AND r.wiki_id = $2 AND r.client_id = $3 AND r.project_id = $4",
     )
     .bind(record_id)
     .bind(wiki_id)
@@ -610,15 +640,15 @@ async fn load_citation_detail_on(
     let rev_rows: Vec<(String, Option<String>, String, String, String, String)> = sqlx::query_as(
         "SELECT v.id, v.parent_revision_id, v.epistemic_kind, v.body_markdown, v.created_at,
                 COALESCE(
-                    (SELECT json_group_array(s.id ORDER BY s.id)
+                    (SELECT json_agg(s.id ORDER BY s.id COLLATE \"C\")::text
                      FROM source_references f
                      JOIN original_sources s ON s.id = f.source_id
-                     WHERE f.revision_id = v.id AND s.wiki_id = ?2 AND s.project_id = ?3),
+                     WHERE f.revision_id = v.id AND s.wiki_id = $2 AND s.project_id = $3),
                     '[]'
                 )
          FROM revisions v
-         WHERE v.record_id = ?1
-         ORDER BY v.rowid ASC",
+         WHERE v.record_id = $1
+         ORDER BY v.created_at ASC, v.id COLLATE \"C\" ASC",
     )
     .bind(record_id)
     .bind(wiki_id)
@@ -648,7 +678,7 @@ async fn load_citation_detail_on(
             "SELECT id, record_id, disputed_revision_id, original_source_ids,
                     contradicting_source_ids, note, created_at
              FROM insight_decision_disputes
-             WHERE record_id = ?1 AND wiki_id = ?2 AND client_id = ?3 AND project_id = ?4
+             WHERE record_id = $1 AND wiki_id = $2 AND client_id = $3 AND project_id = $4
              ORDER BY created_at, id",
         )
         .bind(record_id)
@@ -704,7 +734,7 @@ async fn load_citation_detail_on(
 
     let mut sources = Vec::new();
     if !all_source_ids.is_empty() {
-        let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        let mut query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
             "SELECT id, origin_kind, origin_ref, body, content_hash
              FROM original_sources
              WHERE wiki_id = ",
@@ -751,7 +781,7 @@ async fn load_citation_detail_on(
 }
 
 async fn get_record_citation(
-    State(pool): State<SqlitePool>,
+    State(pool): State<PgPool>,
     agent: Option<Extension<VerifiedInsightAgent>>,
     RoutePath(record_id): RoutePath<String>,
     query: Result<Query<ContextScope>, QueryRejection>,
@@ -769,7 +799,7 @@ async fn get_record_citation(
 }
 
 pub async fn human_citation_detail(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki_id: &str,
     record_id: &str,
@@ -777,7 +807,7 @@ pub async fn human_citation_detail(
     let mut tx = pool.begin().await?;
     access::assignment_on(&mut tx, &user.id, wiki_id).await?;
     let scope: Option<(Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT client_id, project_id FROM records WHERE id = ?1 AND wiki_id = ?2")
+        sqlx::query_as("SELECT client_id, project_id FROM records WHERE id = $1 AND wiki_id = $2")
             .bind(record_id)
             .bind(wiki_id)
             .fetch_optional(&mut *tx)
@@ -811,7 +841,7 @@ struct RevisionOutcome {
 }
 
 async fn update_revision(
-    State(pool): State<SqlitePool>,
+    State(pool): State<PgPool>,
     agent: Option<Extension<VerifiedInsightAgent>>,
     RoutePath(record_id): RoutePath<String>,
     body: Result<Json<RevisionUpdateInput>, JsonRejection>,
@@ -851,7 +881,7 @@ async fn update_revision(
                 sqlx::query_as(
                     "SELECT payload_hash, outcome, revision_id, dispute_id, record_id
                      FROM insight_revision_submissions
-                     WHERE author_id = ?1 AND submission_id = ?2",
+                     WHERE author_id = $1 AND submission_id = $2",
                 )
                 .bind(&author)
                 .bind(&input.submission_id)
@@ -864,7 +894,7 @@ async fn update_revision(
                 let orig_sources: Vec<String> = sqlx::query_scalar(
                     "SELECT s.id FROM source_references f
                      JOIN original_sources s ON s.id = f.source_id
-                     WHERE f.revision_id = ?1 ORDER BY s.id",
+                     WHERE f.revision_id = $1 ORDER BY s.id",
                 )
                 .bind(&input.base_revision_id)
                 .fetch_all(&mut *conn)
@@ -895,10 +925,10 @@ async fn update_revision(
             }
 
             // Target record must exist in exact authorized (wiki, client, project) scope and be active
-            let rec_row: Option<(String, i64)> = sqlx::query_as(
+            let rec_row: Option<(String, i32)> = sqlx::query_as(
                 "SELECT head_revision_id, generation
                  FROM records
-                 WHERE id = ?1 AND wiki_id = ?2 AND client_id = ?3 AND project_id = ?4 AND state = 'active'",
+                 WHERE id = $1 AND wiki_id = $2 AND client_id = $3 AND project_id = $4 AND state = 'active'",
             )
             .bind(&record_id)
             .bind(&wiki)
@@ -921,7 +951,7 @@ async fn update_revision(
             let orig_sources: Vec<String> = sqlx::query_scalar(
                 "SELECT s.id FROM source_references f
                  JOIN original_sources s ON s.id = f.source_id
-                 WHERE f.revision_id = ?1 AND s.wiki_id = ?2 AND s.project_id = ?3
+                 WHERE f.revision_id = $1 AND s.wiki_id = $2 AND s.project_id = $3
                  ORDER BY s.id",
             )
             .bind(&current_head)
@@ -943,7 +973,7 @@ async fn update_revision(
                 };
                 sqlx::query(
                     "INSERT INTO revisions(id, record_id, parent_revision_id, body_markdown, author_id, created_at, epistemic_kind)
-                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                     VALUES($1, $2, $3, $4, $5, $6, $7)",
                 )
                 .bind(&new_rev_id)
                 .bind(&record_id)
@@ -956,7 +986,7 @@ async fn update_revision(
                 .await?;
                 for sid in &input.source_ids {
                     sqlx::query(
-                        "INSERT INTO source_references(revision_id, source_id) VALUES(?1, ?2)",
+                        "INSERT INTO source_references(revision_id, source_id) VALUES($1, $2)",
                     )
                     .bind(&new_rev_id)
                     .bind(sid)
@@ -964,16 +994,18 @@ async fn update_revision(
                     .await?;
                 }
                 sqlx::query(
-                    "UPDATE records SET head_revision_id = ?1, generation = ?2 WHERE id = ?3",
+                    "UPDATE records SET head_revision_id = $1, generation = $2 WHERE id = $3",
                 )
                 .bind(&new_rev_id)
                 .bind(current_gen + 1)
                 .bind(&record_id)
                 .execute(&mut *conn)
                 .await?;
+                crate::semantic_index::enqueue_revision_jobs_on(conn, &record_id, &new_rev_id)
+                    .await?;
                 sqlx::query(
                     "UPDATE insight_decision_disputes SET state = 'resolved'
-                     WHERE record_id = ?1 AND disputed_revision_id = ?2 AND state = 'open'",
+                     WHERE record_id = $1 AND disputed_revision_id = $2 AND state = 'open'",
                 )
                 .bind(&record_id)
                 .bind(&current_head)
@@ -981,7 +1013,7 @@ async fn update_revision(
                 .await?;
                 sqlx::query(
                     "INSERT INTO wiki_events(id, wiki_id, actor_id, action, reference_id, created_at)
-                     VALUES(?1, ?2, ?3, 'revision_saved', ?4, ?5)",
+                     VALUES($1, $2, $3, 'revision_saved', $4, $5)",
                 )
                 .bind(uuid::Uuid::new_v4().to_string())
                 .bind(&wiki)
@@ -993,7 +1025,7 @@ async fn update_revision(
                 sqlx::query(
                     "INSERT INTO insight_revision_submissions
                      (author_id, submission_id, payload_hash, record_id, outcome, revision_id, dispute_id, task_id)
-                     VALUES(?1, ?2, ?3, ?4, 'revision_confirmed', ?5, NULL, ?6)",
+                     VALUES($1, $2, $3, $4, 'revision_confirmed', $5, NULL, $6)",
                 )
                 .bind(&author)
                 .bind(&input.submission_id)
@@ -1025,7 +1057,7 @@ async fn update_revision(
                      (id, record_id, disputed_revision_id, task_id, wiki_id, client_id, project_id,
                       author_id, submission_id, payload_hash, original_source_ids, contradicting_source_ids,
                       note, created_at, state)
-                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'open')",
+                     VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'open')",
                 )
                 .bind(&dispute_id)
                 .bind(&record_id)
@@ -1046,7 +1078,7 @@ async fn update_revision(
                 sqlx::query(
                     "INSERT INTO insight_revision_submissions
                      (author_id, submission_id, payload_hash, record_id, outcome, revision_id, dispute_id, task_id)
-                     VALUES(?1, ?2, ?3, ?4, 'dispute_recorded', NULL, ?5, ?6)",
+                     VALUES($1, $2, $3, $4, 'dispute_recorded', NULL, $5, $6)",
                 )
                 .bind(&author)
                 .bind(&input.submission_id)
@@ -1084,7 +1116,7 @@ struct PendingQuestionSaved {
 }
 
 async fn save_pending_question(
-    State(pool): State<SqlitePool>,
+    State(pool): State<PgPool>,
     agent: Option<Extension<VerifiedInsightAgent>>,
     body: Result<Json<PendingQuestionInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<PendingQuestionSaved>), ApiError> {
@@ -1117,7 +1149,7 @@ async fn save_pending_question(
             let previous: Option<(String, String, String, String, String)> = sqlx::query_as(
                 "SELECT id, task_id, payload_hash, question_text, origin_ref
                  FROM insight_pending_questions
-                 WHERE author_id = ?1 AND submission_id = ?2",
+                 WHERE author_id = $1 AND submission_id = $2",
             )
             .bind(&author)
             .bind(&input.submission_id)
@@ -1140,7 +1172,7 @@ async fn save_pending_question(
                 "INSERT INTO insight_pending_questions
                  (id, task_id, wiki_id, client_id, project_id, author_id, submission_id,
                   payload_hash, question_text, origin_ref, created_at, state)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending')",
+                 VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending')",
             )
             .bind(&question_id)
             .bind(&input.task_id)
@@ -1180,7 +1212,7 @@ pub struct InsightTaskUsage {
 }
 
 async fn record_task_usage(
-    State(pool): State<SqlitePool>,
+    State(pool): State<PgPool>,
     agent: Option<Extension<VerifiedInsightAgent>>,
     RoutePath(task_id): RoutePath<String>,
     body: Result<Json<TaskUsageInput>, JsonRejection>,
@@ -1210,6 +1242,10 @@ async fn record_task_usage(
         )
     };
     let total_tokens = input.total_tokens;
+    let total_tokens_i32 = total_tokens
+        .map(i32::try_from)
+        .transpose()
+        .map_err(|_| ApiError(ErrorCode::InvalidInput))?;
     let usage = db::write(&pool, move |conn| {
         let (agent, task_id, client_id, project_id, models_json, cleaned_models) = (
             agent.clone(),
@@ -1224,11 +1260,11 @@ async fn record_task_usage(
                 authority(conn, &agent, &client_id, &project_id, Some(&task_id)).await?;
             let updated = sqlx::query(
                 "UPDATE insight_tasks
-                 SET observed_models = ?1, total_tokens = ?2
-                 WHERE id = ?3 AND wiki_id = ?4 AND client_id = ?5 AND project_id = ?6",
+                 SET observed_models = $1, total_tokens = $2
+                 WHERE id = $3 AND wiki_id = $4 AND client_id = $5 AND project_id = $6",
             )
             .bind(&models_json)
-            .bind(total_tokens)
+            .bind(total_tokens_i32)
             .bind(&task_id)
             .bind(&wiki_id)
             .bind(&client_id)
@@ -1254,17 +1290,17 @@ async fn record_task_usage(
 }
 
 pub async fn human_task_usage(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki_id: &str,
     task_id: &str,
 ) -> Result<InsightTaskUsage, ApiError> {
     let mut tx = pool.begin().await?;
     access::assignment_on(&mut tx, &user.id, wiki_id).await?;
-    let row: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
+    let row: Option<(String, String, Option<String>, Option<i32>)> = sqlx::query_as(
         "SELECT client_id, project_id, observed_models, total_tokens
          FROM insight_tasks
-         WHERE id = ?1 AND wiki_id = ?2",
+         WHERE id = $1 AND wiki_id = $2",
     )
     .bind(task_id)
     .bind(wiki_id)
@@ -1287,6 +1323,6 @@ pub async fn human_task_usage(
         client_id,
         project_id,
         observed_models,
-        total_tokens,
+        total_tokens: total_tokens.map(i64::from),
     })
 }

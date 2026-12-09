@@ -6,8 +6,36 @@ use sipibrain::{
     models::{CompanyAction, CompanyCompartmentInput, CompanyPermissionInput, Role, SubjectKind, User},
     services,
 };
-use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn run_nexus_sqlite(db_path: &Path, sql: &str, params: &[serde_json::Value]) {
+    let py = r#"
+import json, sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+try:
+    params = json.loads(sys.argv[3])
+    if params:
+        conn.execute(sys.argv[2], params)
+    else:
+        conn.executescript(sys.argv[2])
+    conn.commit()
+finally:
+    conn.close()
+"#;
+    let output = Command::new("python")
+        .args(["-I", "-B", "-c", py])
+        .arg(db_path)
+        .arg(sql)
+        .arg(serde_json::to_string(params).unwrap())
+        .output()
+        .expect("run python sqlite3 fixture helper");
+    assert!(
+        output.status.success(),
+        "python sqlite3 helper failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 
 fn admin_user() -> User {
     User {
@@ -26,11 +54,8 @@ async fn create_nexus_fixture(root: &Path) -> PathBuf {
     )
     .unwrap();
     let db_path = root.join("registry.db");
-    let options = SqliteConnectOptions::new()
-        .filename(&db_path)
-        .create_if_missing(true);
-    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
-    sqlx::query(
+    run_nexus_sqlite(
+        &db_path,
         "CREATE TABLE IF NOT EXISTS agents (
             agent_id,
             name,
@@ -42,11 +67,8 @@ async fn create_nexus_fixture(root: &Path) -> PathBuf {
             PRIMARY KEY (agent_id),
             UNIQUE (secret_sha256)
         )",
-    )
-    .execute(&mut conn)
-    .await
-    .unwrap();
-    conn.close().await.unwrap();
+        &[],
+    );
     db_path
 }
 
@@ -59,22 +81,19 @@ async fn insert_nexus_agent(
     ready_url: Option<&str>,
     revoked: i64,
 ) {
-    let options = SqliteConnectOptions::new().filename(db_path);
-    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
-    sqlx::query(
+    run_nexus_sqlite(
+        db_path,
         "INSERT INTO agents(agent_id, name, connection_type, role_id, secret_sha256, ready_url, revoked)
-         VALUES(?1, ?2, ?3, 'default-role', ?4, ?5, ?6)",
-    )
-    .bind(agent_id)
-    .bind(name)
-    .bind(connection_type)
-    .bind(secret_sha256)
-    .bind(ready_url)
-    .bind(revoked)
-    .execute(&mut conn)
-    .await
-    .unwrap();
-    conn.close().await.unwrap();
+         VALUES(?, ?, ?, 'default-role', ?, ?, ?)",
+        &[
+            json!(agent_id),
+            json!(name),
+            json!(connection_type),
+            json!(secret_sha256),
+            json!(ready_url),
+            json!(revoked),
+        ],
+    );
 }
 
 #[tokio::test]
@@ -559,17 +578,11 @@ async fn us3_metadata_updates_idempotency_revoked_absent_and_legacy_read_only_pr
     assert_eq!(a2a_rec.status, 201);
 
     // Update name & ready_url port of `agent-a2a` in registry.db -> updated == 1, added == 0, history preserved
-    {
-        let options = SqliteConnectOptions::new().filename(&registry_db);
-        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
-        sqlx::query(
-            "UPDATE agents SET name = 'Agente A2A Renombrado', ready_url = 'http://127.0.0.1:8222/ready' WHERE agent_id = 'agent-a2a'",
-        )
-        .execute(&mut conn)
-        .await
-        .unwrap();
-        conn.close().await.unwrap();
-    }
+    run_nexus_sqlite(
+        &registry_db,
+        "UPDATE agents SET name = 'Agente A2A Renombrado', ready_url = 'http://127.0.0.1:8222/ready' WHERE agent_id = 'agent-a2a'",
+        &[],
+    );
     let after_meta = admin
         .post("/api/admin/nexus-detection/detect", json!({}))
         .await;
@@ -586,19 +599,12 @@ async fn us3_metadata_updates_idempotency_revoked_absent_and_legacy_read_only_pr
     assert_eq!(updated_a2a["port"], 8222);
 
     // Now revoke `cli-worker` and remove `agent-a2a` from registry.db
-    {
-        let options = SqliteConnectOptions::new().filename(&registry_db);
-        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
-        sqlx::query("UPDATE agents SET revoked = 1 WHERE agent_id = 'cli-worker'")
-            .execute(&mut conn)
-            .await
-            .unwrap();
-        sqlx::query("DELETE FROM agents WHERE agent_id = 'agent-a2a'")
-            .execute(&mut conn)
-            .await
-            .unwrap();
-        conn.close().await.unwrap();
-    }
+    run_nexus_sqlite(
+        &registry_db,
+        "UPDATE agents SET revoked = 1 WHERE agent_id = 'cli-worker';
+         DELETE FROM agents WHERE agent_id = 'agent-a2a';",
+        &[],
+    );
 
     // Default map hides revoked, absent, and legacy local_seed agents
     let default_map = one.get("/api/memory-map").await;

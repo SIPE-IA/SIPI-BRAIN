@@ -4,7 +4,7 @@ use crate::models::{
     ApiError, EpistemicKind, ErrorCode, ExchangeDecisionKind, ExchangeReceipt,
     ExchangeReceiptState, NexusDelivery, RecordDetail, RecordQuery, RecordState, ReviewResult,
 };
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::{
     collections::HashSet,
     future::{Future, poll_fn},
@@ -304,7 +304,7 @@ pub struct ConversationContext {
 pub type ContextExchange<'a, T> = (&'a mut T, &'a ExchangeConfig<'a>, &'a ExchangeRequest, u64);
 
 pub async fn resume_context<T: ExchangeTransport>(
-    pool: &SqlitePool,
+    pool: &PgPool,
     agent: Option<&VerifiedAgent>,
     query: RecordQuery,
     exchange: Option<ContextExchange<'_, T>>,
@@ -360,7 +360,7 @@ pub enum ExchangeError {
 
 /// Release scoped context only after the corresponding outcome is durable.
 pub async fn execute_exchange<T: ExchangeTransport>(
-    pool: &SqlitePool,
+    pool: &PgPool,
     transport: &mut T,
     config: &ExchangeConfig<'_>,
     principal: Option<&str>,
@@ -472,7 +472,7 @@ pub async fn execute_exchange<T: ExchangeTransport>(
 }
 
 async fn record_receipt(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::PgConnection,
     receipt: &ExchangeReceipt,
     records: &[RetrievedRfd],
 ) -> Result<(), sqlx::Error> {
@@ -484,7 +484,7 @@ async fn record_receipt(
          (id, requester_id, origin_wiki_id, recipient_id, purpose, project_id, client_id,
           requested_refs, allowed_refs, decision, mediator_id, decision_ref, decided_at,
           expires_at, recorded_at, state, delivered_refs)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(&receipt.id)
     .bind(&receipt.requester_id)
@@ -841,7 +841,7 @@ fn canonical_receipt_payload(
     )
 }
 
-fn parse_delivery_row(row: &sqlx::sqlite::SqliteRow) -> Result<NexusDelivery, ApiError> {
+fn parse_delivery_row(row: &sqlx::postgres::PgRow) -> Result<NexusDelivery, ApiError> {
     use sqlx::Row;
     let state_str: String = row.try_get("state")?;
     let state = match state_str.as_str() {
@@ -869,7 +869,7 @@ fn parse_delivery_row(row: &sqlx::sqlite::SqliteRow) -> Result<NexusDelivery, Ap
 }
 
 pub async fn prepare_nexus_projection(
-    pool: &SqlitePool,
+    pool: &PgPool,
     authenticated_requester: &str,
     decision: &NexusExchangeDecisionInput,
     signer: &dyn ManifestSigner,
@@ -893,7 +893,7 @@ pub async fn prepare_nexus_projection(
 
     let mut tx = pool.begin().await?;
     let origin_agent_id: Option<String> =
-        sqlx::query_scalar("SELECT agent_id FROM wikis WHERE id = ?")
+        sqlx::query_scalar("SELECT agent_id FROM wikis WHERE id = $1")
             .bind(&decision.origin_wiki_id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -933,10 +933,10 @@ pub async fn prepare_nexus_projection(
             "SELECT f.id, f.revision_id, f.projected_text, f.projection_hash
              FROM company_fragments f
              JOIN records r ON r.id = f.record_id
-             WHERE f.id = ?1
-               AND f.wiki_id = ?2
-               AND f.company_id = ?3
-               AND f.project_id IS ?4
+             WHERE f.id = $1
+               AND f.wiki_id = $2
+               AND f.company_id = $3
+               AND f.project_id IS NOT DISTINCT FROM $4
                AND f.classification = 'enterprise_llmwiki'
                AND r.head_revision_id = f.revision_id",
         )
@@ -983,7 +983,7 @@ pub async fn prepare_nexus_projection(
          (id, request_id, context_id, requester_agent_id, origin_wiki_id, recipient_agent_id,
           company_id, project_id, purpose, allowed_fragment_ids, manifest_hash, authority_ref,
           decided_at, expires_at, revoked_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULL)",
     )
     .bind(&decision.decision_id)
     .bind(&decision.request_id)
@@ -1020,7 +1020,7 @@ pub async fn prepare_nexus_projection(
         "INSERT INTO nexus_deliveries
          (id, request_id, context_id, decision_id, recipient_agent_id, manifest_hash, state,
           receipt_event_id, receipt_conversation_ref, receipt_signature_ref, confirmed_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, ?)",
+         VALUES($1, $2, $3, $4, $5, $6, 'pending', NULL, NULL, NULL, NULL, $7)",
     )
     .bind(&delivery.id)
     .bind(&delivery.request_id)
@@ -1057,7 +1057,7 @@ pub async fn prepare_nexus_projection(
 }
 
 pub async fn mark_nexus_awaiting_receipt(
-    pool: &SqlitePool,
+    pool: &PgPool,
     request_id: &str,
     now: i64,
 ) -> Result<NexusDelivery, ApiError> {
@@ -1066,8 +1066,8 @@ pub async fn mark_nexus_awaiting_receipt(
         let request_id = request_id.clone();
         Box::pin(async move {
             let updated = sqlx::query(
-                "UPDATE nexus_deliveries SET state = 'awaiting_receipt', updated_at = ?
-                 WHERE request_id = ? AND state = 'pending'",
+                "UPDATE nexus_deliveries SET state = 'awaiting_receipt', updated_at = $1
+                 WHERE request_id = $2 AND state = 'pending'",
             )
             .bind(now)
             .bind(&request_id)
@@ -1076,7 +1076,7 @@ pub async fn mark_nexus_awaiting_receipt(
             if updated.rows_affected() == 0 {
                 return Err(ApiError(ErrorCode::ConflictChanged));
             }
-            let row = sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = ?")
+            let row = sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = $1")
                 .bind(&request_id)
                 .fetch_one(&mut *conn)
                 .await?;
@@ -1087,7 +1087,7 @@ pub async fn mark_nexus_awaiting_receipt(
 }
 
 pub async fn mark_nexus_indeterminate(
-    pool: &SqlitePool,
+    pool: &PgPool,
     request_id: &str,
     now: i64,
 ) -> Result<NexusDelivery, ApiError> {
@@ -1096,8 +1096,8 @@ pub async fn mark_nexus_indeterminate(
         let request_id = request_id.clone();
         Box::pin(async move {
             let updated = sqlx::query(
-                "UPDATE nexus_deliveries SET state = 'indeterminate', updated_at = ?
-                 WHERE request_id = ? AND state IN ('pending', 'awaiting_receipt')",
+                "UPDATE nexus_deliveries SET state = 'indeterminate', updated_at = $1
+                 WHERE request_id = $2 AND state IN ('pending', 'awaiting_receipt')",
             )
             .bind(now)
             .bind(&request_id)
@@ -1106,7 +1106,7 @@ pub async fn mark_nexus_indeterminate(
             if updated.rows_affected() == 0 {
                 return Err(ApiError(ErrorCode::ConflictChanged));
             }
-            let row = sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = ?")
+            let row = sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = $1")
                 .bind(&request_id)
                 .fetch_one(&mut *conn)
                 .await?;
@@ -1117,7 +1117,7 @@ pub async fn mark_nexus_indeterminate(
 }
 
 pub async fn confirm_nexus_delivery(
-    pool: &SqlitePool,
+    pool: &PgPool,
     receipt: &RecipientReceipt,
     verifier: &dyn ReceiptVerifier,
     expected_audience: &str,
@@ -1150,7 +1150,7 @@ pub async fn confirm_nexus_delivery(
         let receipt = receipt.clone();
         let signature_ref = signature_ref.clone();
         Box::pin(async move {
-            let row = sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = ?")
+            let row = sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = $1")
                 .bind(&receipt.request_id)
                 .fetch_optional(&mut *conn)
                 .await?
@@ -1177,12 +1177,12 @@ pub async fn confirm_nexus_delivery(
                     sqlx::query(
                         "UPDATE nexus_deliveries
                          SET state = 'confirmed',
-                             receipt_event_id = ?1,
-                             receipt_conversation_ref = ?2,
-                             receipt_signature_ref = ?3,
-                             confirmed_at = ?4,
-                             updated_at = ?5
-                         WHERE request_id = ?6 AND state = 'awaiting_receipt'",
+                             receipt_event_id = $1,
+                             receipt_conversation_ref = $2,
+                             receipt_signature_ref = $3,
+                             confirmed_at = $4,
+                             updated_at = $5
+                         WHERE request_id = $6 AND state = 'awaiting_receipt'",
                     )
                     .bind(&receipt.incorporation_event_id)
                     .bind(&receipt.conversation_ref)
@@ -1193,7 +1193,7 @@ pub async fn confirm_nexus_delivery(
                     .execute(&mut *conn)
                     .await?;
                     let updated =
-                        sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = ?")
+                        sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = $1")
                             .bind(&receipt.request_id)
                             .fetch_one(&mut *conn)
                             .await?;
@@ -1207,10 +1207,10 @@ pub async fn confirm_nexus_delivery(
 }
 
 pub async fn get_nexus_delivery(
-    pool: &SqlitePool,
+    pool: &PgPool,
     request_id: &str,
 ) -> Result<NexusDelivery, ApiError> {
-    let row = sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = ?")
+    let row = sqlx::query("SELECT * FROM nexus_deliveries WHERE request_id = $1")
         .bind(request_id)
         .fetch_optional(pool)
         .await?

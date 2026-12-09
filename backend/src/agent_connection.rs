@@ -1,6 +1,6 @@
 use crate::{models::*, services};
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::collections::HashMap;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, MutexGuard};
@@ -162,7 +162,7 @@ impl Catalog {
 
     pub async fn test(
         &self,
-        pool: &SqlitePool,
+        pool: &PgPool,
         user: &User,
         agent: &str,
         revision: String,
@@ -180,7 +180,7 @@ impl Catalog {
 
     async fn check_mtls(
         &self,
-        pool: &SqlitePool,
+        pool: &PgPool,
         user: &User,
         agent: &str,
         revision: &str,
@@ -245,7 +245,7 @@ impl Catalog {
     #[cfg(feature = "local-connection-fixture")]
     async fn check(
         &self,
-        pool: &SqlitePool,
+        pool: &PgPool,
         user: &User,
         agent: &str,
         revision: &str,
@@ -316,7 +316,7 @@ impl Catalog {
     #[cfg(not(feature = "local-connection-fixture"))]
     async fn check(
         &self,
-        pool: &SqlitePool,
+        pool: &PgPool,
         user: &User,
         agent: &str,
         _revision: &str,

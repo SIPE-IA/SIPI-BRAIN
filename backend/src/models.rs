@@ -24,6 +24,7 @@ pub enum ErrorCode {
     LocalVaultUnavailable,
     SecretNameUnavailable,
     CreationIndeterminate,
+    ServiceUnavailable,
 }
 
 #[derive(Debug)]
@@ -69,6 +70,10 @@ impl IntoResponse for ApiError {
             ErrorCode::CreationIndeterminate => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Creation could not be confirmed.",
+            ),
+            ErrorCode::ServiceUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Service temporarily unavailable.",
             ),
         };
         (
@@ -240,7 +245,7 @@ pub enum AssignmentAction {
     Revoke,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssignmentInput {
     pub user_id: String,

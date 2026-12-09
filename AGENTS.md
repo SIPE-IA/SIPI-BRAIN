@@ -24,6 +24,8 @@ specs/001-sipibrain-collective-memory/tasks.md; no presentar tareas pendientes c
 - Verificar cambios con pruebas y declarar comprobaciones pendientes.
 - [004] Mantener la tipografía IBM Plex Sans y su licencia como recursos locales; centralizar la base visual común en `frontend/src/styles/office-executive.css`.
 - [004] En formularios, distinguir una lectura vacía confirmada de un fallo, y no repetir un guardado confirmado al reintentar un refresco.
+- [006] El runtime principal opera exclusivamente sobre PostgreSQL 18 + `pgvector` 0.8.7 vía `SIPIBRAIN_DATABASE_URL` (sin dependencias SQLite en `backend/Cargo.toml`); la importación legada vive aislada en `backend/migrate/`.
+- [006] La búsqueda semántica por coseno exacto permanece desactivada por defecto mediante el control único compartido `semantic_activation_state` para web y canal privado mTLS → stdio, nunca indexa `original_sources.body` y usa inferencia local sin descargas fijada por SHA-256.
 - Commits convencionales, sin atribución a IA; Makefiles con targets canónicos y alias universales.
 
 ## Cierre de una feature

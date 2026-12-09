@@ -8,7 +8,7 @@ import type {
   MaintenanceInput, MemoryMapSnapshot, NexusDetectionConfigInput, NexusDetectionState,
   PrivateExperience, PrivateExperienceInput, ProposalInput, ProposalResult,
   RecordDetail, RecordInput, RecordLink, RecordQuery, RecordSummary, ResolutionInput,
-  SecretCreated, SessionState, Source, SourceInput, Wiki, WikiEvent, WikiMaintenance,
+  SecretCreated, SemanticSearchResponse, SessionState, Source, SourceInput, Wiki, WikiEvent, WikiMaintenance,
   WikiActivitySummary, WikiAdminIndex, WikiAdminItem, WikiCreateInput,
 } from './types'
 
@@ -26,6 +26,7 @@ const errorMessages: Record<string, string> = {
   local_vault_unavailable: 'Windows vault is unavailable.',
   secret_name_unavailable: 'This name is already reserved. No value was overwritten.',
   creation_indeterminate: 'Creation could not be confirmed. Do not retry this name.',
+  service_unavailable: 'Semantic search is currently unavailable. Standard search remains available.',
 }
 
 export class ApiError extends Error {
@@ -292,6 +293,14 @@ export class ApiClient {
   insightTaskUsage(wikiId: string, taskId: string): Promise<InsightTaskUsage> {
     return this.request(
       `/wikis/${encodeURIComponent(wikiId)}/insight-tasks/${encodeURIComponent(taskId)}/usage`,
+    )
+  }
+
+  semanticSearch(wikiId: string, query: string, limit = 5): Promise<SemanticSearchResponse> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/semantic-search`,
+      { query, limit },
+      200,
     )
   }
 }

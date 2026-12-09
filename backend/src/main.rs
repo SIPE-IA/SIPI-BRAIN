@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use sipibrain::{api, auth, config, db, pilot, services};
+use sipibrain::{api, auth, config, db, pilot, semantic_index, semantic_ops, services};
 use std::{
     io::{self, Write},
     net::SocketAddr,
@@ -11,12 +11,13 @@ use std::{
 #[command(
     name = "sipibrain",
     version,
-    about = "Local synthetic SIPI-brain pilot. Never use real sensitive data."
+    about = "Local synthetic SIPI-brain pilot backed by PostgreSQL 18 + pgvector. Never use real sensitive data."
 )]
 struct Cli {
     #[command(subcommand)]
     command: Command,
 }
+
 #[derive(Subcommand)]
 enum Command {
     /// Seed fictitious pilot knowledge only; never creates usable user credentials.
@@ -24,7 +25,7 @@ enum Command {
         #[arg(long, required = true)]
         synthetic: bool,
     },
-    /// Initialize the local SQLite schema.
+    /// Initialize the PostgreSQL schema and session store (requires pgvector 0.8.x).
     InitDb,
     /// Interactively create the first administrator (only once).
     BootstrapAdmin,
@@ -52,6 +53,11 @@ enum Command {
         #[arg(long)]
         principal: String,
     },
+    /// Private operator commands for semantic index inspection and failed-job retries.
+    SemanticIndex {
+        #[command(subcommand)]
+        action: SemanticIndexAction,
+    },
     /// Serve API and compiled Vue bundle on loopback only.
     Serve {
         #[arg(long, default_value = "127.0.0.1:8080")]
@@ -60,6 +66,31 @@ enum Command {
         static_dir: PathBuf,
     },
 }
+
+#[derive(Subcommand)]
+enum SemanticIndexAction {
+    /// List eligible records not yet ready in the given wiki and profile (read-only).
+    Status {
+        #[arg(long)]
+        wiki_id: String,
+        #[arg(long)]
+        profile_id: String,
+        #[arg(long)]
+        operator: Option<String>,
+    },
+    /// Requeue a failed job for the current active revision of a record.
+    Retry {
+        #[arg(long)]
+        record_id: String,
+        #[arg(long, default_value = semantic_index::DEFAULT_PROFILE_ID)]
+        profile_id: String,
+        #[arg(long)]
+        revision_id: Option<String>,
+        #[arg(long)]
+        operator: Option<String>,
+    },
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     match run(Cli::parse()).await {
@@ -70,6 +101,7 @@ async fn main() -> ExitCode {
         }
     }
 }
+
 async fn run(cli: Cli) -> Result<(), String> {
     if matches!(cli.command, Command::SeedPilot { synthetic: false }) {
         return Err("Synthetic seeding requires --synthetic.".into());
@@ -84,21 +116,13 @@ async fn run(cli: Cli) -> Result<(), String> {
             return Err("Static directory must contain index.html.".into());
         }
     }
-    if matches!(cli.command, Command::MemoryLocalStdio { .. })
-        && std::env::var_os("SIPIBRAIN_DATA_DIR").is_none()
-    {
-        return Err("Local memory stdio requires an explicit SIPIBRAIN_DATA_DIR.".into());
-    }
-    let dir = config::data_dir()?;
-    if matches!(cli.command, Command::MemoryLocalStdio { .. })
-        && (!dir.is_absolute() || !dir.join("sipibrain.db").is_file())
-    {
-        return Err("Local memory stdio requires an existing local database.".into());
-    }
-    std::fs::create_dir_all(&dir).map_err(|_| "Cannot create private data directory.")?;
-    let pool = db::open(&dir.join("sipibrain.db"))
-        .await
-        .map_err(|_| "Database initialization failed.")?;
+
+    let dsn = config::database_url()?;
+    let pool = match cli.command {
+        Command::InitDb => db::init_db(&dsn).await?,
+        _ => db::open_runtime(&dsn).await?,
+    };
+
     match cli.command {
         Command::InitDb => println!("Database initialized."),
         Command::MemoryLocalStdio { principal } => {
@@ -147,12 +171,13 @@ async fn run(cli: Cli) -> Result<(), String> {
             username,
             designation_ref,
         } => {
-            let user_id: Option<String> =
-                sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND active = 1")
-                    .bind(&username)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|_| "Database query failed.")?;
+            let user_id: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM users WHERE username = $1 AND active = true",
+            )
+            .bind(&username)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| "Database query failed.")?;
             let user_id = user_id.ok_or("Active user not found.")?;
             services::designate_company_permission_manager(&pool, &user_id, &designation_ref)
                 .await
@@ -163,18 +188,78 @@ async fn run(cli: Cli) -> Result<(), String> {
             username,
             designation_ref,
         } => {
-            let user_id: Option<String> =
-                sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND active = 1")
-                    .bind(&username)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|_| "Database query failed.")?;
+            let user_id: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM users WHERE username = $1 AND active = true",
+            )
+            .bind(&username)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|_| "Database query failed.")?;
             let user_id = user_id.ok_or("Active user not found.")?;
             services::designate_global_publication_approver(&pool, &user_id, &designation_ref)
                 .await
                 .map_err(|_| "Global approver designation rejected.")?;
             println!("Global publication approver designated.");
         }
+        Command::SemanticIndex { action } => match action {
+            SemanticIndexAction::Status {
+                wiki_id,
+                profile_id,
+                operator,
+            } => {
+                let op = operator
+                    .or_else(|| std::env::var("SIPIBRAIN_OPERATOR").ok())
+                    .unwrap_or_default();
+                let report =
+                    semantic_ops::semantic_index_status(&pool, &op, &wiki_id, &profile_id)
+                        .await
+                        .map_err(|e| match e.0 {
+                            sipibrain::models::ErrorCode::Forbidden => {
+                                "Operator authorization required.".to_owned()
+                            }
+                            sipibrain::models::ErrorCode::NotFound => {
+                                "Wiki or semantic profile not found.".to_owned()
+                            }
+                            _ => "Semantic index status check failed.".to_owned(),
+                        })?;
+                let json = serde_json::to_string(&report)
+                    .map_err(|_| "Failed serializing semantic index status.".to_owned())?;
+                println!("{json}");
+            }
+            SemanticIndexAction::Retry {
+                record_id,
+                profile_id,
+                revision_id,
+                operator,
+            } => {
+                let op = operator
+                    .or_else(|| std::env::var("SIPIBRAIN_OPERATOR").ok())
+                    .unwrap_or_default();
+                let res = semantic_ops::semantic_index_retry(
+                    &pool,
+                    &op,
+                    &record_id,
+                    &profile_id,
+                    revision_id.as_deref(),
+                )
+                .await
+                .map_err(|e| match e.0 {
+                    sipibrain::models::ErrorCode::Forbidden => {
+                        "Operator authorization required.".to_owned()
+                    }
+                    sipibrain::models::ErrorCode::NotFound => {
+                        "Record or semantic profile not found.".to_owned()
+                    }
+                    sipibrain::models::ErrorCode::ConflictChanged => {
+                        "Revision is obsolete or already ready; retry rejected.".to_owned()
+                    }
+                    _ => "Record is ineligible for semantic retry.".to_owned(),
+                })?;
+                let json = serde_json::to_string(&res)
+                    .map_err(|_| "Failed serializing semantic index retry result.".to_owned())?;
+                println!("{json}");
+            }
+        },
         Command::Serve { bind, static_dir } => {
             let listener = tokio::net::TcpListener::bind(bind)
                 .await

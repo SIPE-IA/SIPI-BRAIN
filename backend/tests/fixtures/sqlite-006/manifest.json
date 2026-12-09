@@ -1,0 +1,82 @@
+{
+  "baseline": "0bd7dd28dd5f09ed4356fd8a2df7f0eca8fe363a",
+  "migrations": [
+    {
+      "file": "0001_identity.sql",
+      "version": 1,
+      "sha256": "8bcf93d66950b5c0bb0f25eff9fe25f76892edcde95d0a0fd675243a6119895f",
+      "sha384": "31de8b38499475ae9c56a1462a48e03395fb36b99d0745b467ad97c9423568b3ce7225158031209003e90196d1f31fcf",
+      "sha384_crlf": "8c54ddda9aed3c341316bc0a63cbb9495e6c2fdc3f16ead8bad1082736dc568b1ff09b3a454cf6c7963f44cc2639053c"
+    },
+    {
+      "file": "0002_wikis.sql",
+      "version": 2,
+      "sha256": "200438f09668999404993b5f183fd4024078e1c0092f60303cd36d0cc7390b59",
+      "sha384": "64738cf3e239ece298d6b74380bf5862d1b8b4f8a94339dc20c4d0ae96ea5a271bc0827f4eec12d520921167b6bd8c2b",
+      "sha384_crlf": "d91b11b59d53f9ff4fdb72dbe12fc68fbc5a3531a4a60235e98c2324ce1e33305cb2626690807751a725ac73167e4225"
+    },
+    {
+      "file": "0003_knowledge.sql",
+      "version": 3,
+      "sha256": "5a21b25b9785d142856e95df9707147dedde260f5e686aaf765b999eb8d3f421",
+      "sha384": "59677e90c100cbcf42169fa83fb6d3681d1592e46d01daa0db4839b72d4e660aa6ef8b84851b73440ad57cb0b196220f",
+      "sha384_crlf": "abb98b14da9b906b0e9119d31156504db25f6385d8c320a5957757ce77e7e89f5b1a1bf4ca052d1e82cdee93ff1e6502"
+    },
+    {
+      "file": "0004_sources.sql",
+      "version": 4,
+      "sha256": "e90eee5037731927b05b05aaf8f4225c72dcef266d7d089f2aaad3adcade6e25",
+      "sha384": "180256414e62705f78ce662448e58be4e118aa4a02c29424507fd1333a9e245cd95d8a36e09f2d416b711da130ff5676",
+      "sha384_crlf": "32d1dac32a0e7da2fd44bb17506054a5411a68c2eb7ecfddf219ba6de90287e5d361dfd8abf531e1af13583acb115a1c"
+    },
+    {
+      "file": "0005_review_events.sql",
+      "version": 5,
+      "sha256": "9158c30a7cf8a87ae8e71092a0a4bb7e9b448b0a92f64435757f4d2bdbe66b04",
+      "sha384": "398aa9418d4b921a2fe43747edbdb2efe2af37e1a1b85f7a55b6c38797cbaa1bef2d8f4ca64fe2bde0594f6d3de489c7",
+      "sha384_crlf": "0cf7b87ebd7bef148823d51bfdd0d76cbe82bc2c5848b8b5aaad3e8f8ff4843577d7451f287b636bb1bedafb04bef62f"
+    },
+    {
+      "file": "0006_conflicts.sql",
+      "version": 6,
+      "sha256": "150af58e0a9449a61c229d275ba59ff28afdb8fe7913d5b4613254f2a70922b5",
+      "sha384": "dc596d77870d10e713f297dd86af76ce4b94e52502dc8b4ff2c666c35cdf74d757dceb92884b7705594bf898c6013362",
+      "sha384_crlf": "5287f13b75bea361174b9bc01eabb92a4ddce181f302b5e28ad64329645d71713c640966fd51cfdad9ddc16f7e969abd"
+    },
+    {
+      "file": "0007_agent_connections.sql",
+      "version": 7,
+      "sha256": "9fb2eedb954a0462e756f02345069baa4f6c7f35cc10cf7c8397c2e2e0d3bd99",
+      "sha384": "7709abf8be8ef4cc16d7b7822c2bbfc1add40358228e833af94226dc686af2e05b7cdbdb75d3f6d64a8db8c0dffed945",
+      "sha384_crlf": "ef2391e27eb4512a66eb1cab842f133311be539883e31a9b8c041d694784ed98acb34eebf09795a37bf66098ad669461"
+    },
+    {
+      "file": "0009_insight_memory.sql",
+      "version": 9,
+      "sha256": "76cdc9035b2b9ebe32450b02f355a1ed84f97cd396cbfc4cc5ec992c3fa16a0d",
+      "sha384": "01a82c6f7a0b24cd6c0c4113393bde361dff3dc978e1407c5d86ca1cf29aed37fec3eb2704c1693621c6ca92d2ade89d",
+      "sha384_crlf": "8b48824ba8ffb14c2c9bfbbc8ef8f4ae4a2d3942de99557ef27161f48c409fa12698ad51bb5a278544c3c073d57adfae"
+    },
+    {
+      "file": "0010_insight_technical_author.sql",
+      "version": 10,
+      "sha256": "e6517810559e6058f599c21429b25602f8ca19fb10047708d898277df844693d",
+      "sha384": "af4e407999a9b4c6b6ea059a603a1f1568377a0f71be4917666706f10d17ce5df2840f50b54dcc26fec8dd2a21f8d57a",
+      "sha384_crlf": "b4bf045975b26a1daaa862d15eb9ef84f904c66d6f1da0e44edc796d180ae99eba76be1dded2875a0322ba4b002ab0ea"
+    },
+    {
+      "file": "0012_exchange.sql",
+      "version": 12,
+      "sha256": "16358a1464fcec07dd287d5bf5fbb4a1f42efe0f7c3026638553e36a1236a6fd",
+      "sha384": "a5e46a94693d9d98e87bdf8aea5f865de3560686636d8b85c97802bcea1147790a997c3b970e8c9161d11c160fe7e68d",
+      "sha384_crlf": "25bf8445674dee68150b3d7b771a5c847b7843edef052836cf4b3d79d93bc97c1d31531900ffa0ca3e2b9df6d4864fcb"
+    },
+    {
+      "file": "0013_exchange_delivered_refs.sql",
+      "version": 13,
+      "sha256": "a0c69860555f0b47af32c9998204dd50a126658554193c79edbcee0516e1ee4d",
+      "sha384": "8c93cf7596f6b029b4b62cc1f5dc0579346d8a5c928029dcc38bc0de46e07392056fda2c3434a098c77f5baa23607665",
+      "sha384_crlf": "5d73fb9391639d603d26065d7b732313e903fa1f41782b0034da0d8687a558988877e53cbd6237f8ab81e65a5bc454df"
+    }
+  ]
+}

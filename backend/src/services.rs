@@ -1,10 +1,10 @@
 use crate::windows_vault::{MAX_SECRET_BYTES, SecretVault, VaultWrite};
 use crate::{auth, db, models::*};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::sync::Arc;
 
 pub async fn create_secret(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     vault: Option<Arc<dyn SecretVault>>,
     input: SecretInput,
@@ -24,12 +24,12 @@ pub async fn create_secret(
         db::write(pool, move |conn| {
             let (creator, name, target) = (creator.clone(), name.clone(), target.clone());
             Box::pin(async move {
-                let allowed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id=? AND active=1 AND role='programmer')")
+                let allowed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id=$1 AND active = true AND role='programmer')")
                     .bind(&creator).fetch_one(&mut *conn).await?;
                 if !allowed {
                     return Err(ApiError(ErrorCode::Forbidden));
                 }
-                let inserted = sqlx::query("INSERT INTO secret_reservations (creator_id,name,target,state) VALUES (?,?,?,'reserved') ON CONFLICT(creator_id,name) DO NOTHING")
+                let inserted = sqlx::query("INSERT INTO secret_reservations (creator_id,name,target,state) VALUES ($1,$2,$3,'reserved') ON CONFLICT(creator_id,name) DO NOTHING")
                     .bind(creator).bind(name).bind(&target).execute(conn).await?;
                 if inserted.rows_affected() != 1 {
                     return Err(ApiError(ErrorCode::SecretNameUnavailable));
@@ -41,8 +41,8 @@ pub async fn create_secret(
     // Mark uncertainty *before* calling the vault so cancellation, process loss
     // or a failed confirmation never authorizes replay of the external write.
     let started = sqlx::query(
-        "UPDATE secret_reservations SET state='indeterminate' WHERE target=? AND state='reserved'
-         AND EXISTS(SELECT 1 FROM users WHERE id=creator_id AND active=1 AND role='programmer')",
+        "UPDATE secret_reservations SET state='indeterminate' WHERE target=$1 AND state='reserved'
+         AND EXISTS(SELECT 1 FROM users WHERE id=creator_id AND active = true AND role='programmer')",
     )
     .bind(&target)
     .execute(pool)
@@ -77,7 +77,7 @@ pub async fn create_secret(
 /// Local reconciliation probes only an existing, creator-owned opaque target.
 /// It never accepts a value or sends a write to the vault.
 pub async fn reconcile_secret(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     vault: Arc<dyn SecretVault>,
     name: &str,
@@ -87,7 +87,7 @@ pub async fn reconcile_secret(
     }
     let target: Option<String> = sqlx::query_scalar(
         "SELECT s.target FROM secret_reservations s JOIN users u ON u.id=s.creator_id
-         WHERE s.creator_id=? AND s.name=? AND s.state='indeterminate' AND u.active=1 AND u.role='programmer'",
+         WHERE s.creator_id=$1 AND s.name=$2 AND s.state='indeterminate' AND u.active = true AND u.role='programmer'",
     )
     .bind(&user.id)
     .bind(secret_name(name)?)
@@ -118,14 +118,14 @@ fn secret_name(name: &str) -> Result<&str, ApiError> {
 }
 
 async fn finish_secret(
-    pool: &SqlitePool,
+    pool: &PgPool,
     target: &str,
     state: &str,
     confirm: bool,
 ) -> Result<bool, ApiError> {
     let updated = sqlx::query(
-        "UPDATE secret_reservations SET state=? WHERE target=? AND state='indeterminate'
-         AND EXISTS(SELECT 1 FROM users WHERE id=creator_id AND active=1 AND role='programmer')",
+        "UPDATE secret_reservations SET state=$1 WHERE target=$2 AND state='indeterminate'
+         AND EXISTS(SELECT 1 FROM users WHERE id=creator_id AND active = true AND role='programmer')",
     )
     .bind(state)
     .bind(target)
@@ -138,7 +138,7 @@ async fn finish_secret(
         // A simultaneous local reconciliation may have already confirmed it.
         return Ok(sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM secret_reservations s JOIN users u ON u.id=s.creator_id
-                           WHERE s.target=? AND s.state='created' AND u.active=1 AND u.role='programmer')",
+                           WHERE s.target=$1 AND s.state='created' AND u.active = true AND u.role='programmer')",
         )
         .bind(target)
         .fetch_one(pool)
@@ -147,14 +147,14 @@ async fn finish_secret(
     Ok(false)
 }
 
-pub async fn assignments(pool: &SqlitePool, user: &User) -> Result<Assignments, ApiError> {
+pub async fn assignments(pool: &PgPool, user: &User) -> Result<Assignments, ApiError> {
     auth::require_admin(user)?;
     let users: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT id,username,role FROM users WHERE active=1 ORDER BY username,id")
+        sqlx::query_as("SELECT id,username,role FROM users WHERE active = true ORDER BY username,id")
             .fetch_all(pool)
             .await?;
-    let wikis: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
-        "SELECT w.id,w.agent_id,w.name,g.port FROM wikis w JOIN agents g ON g.id=w.agent_id WHERE g.active=1 ORDER BY w.name,w.id",
+    let wikis: Vec<(String, String, String, Option<i32>)> = sqlx::query_as(
+        "SELECT w.id,w.agent_id,w.name,g.port FROM wikis w JOIN agents g ON g.id=w.agent_id WHERE g.active = true ORDER BY w.name,w.id",
     )
     .fetch_all(pool)
     .await?;
@@ -191,54 +191,74 @@ pub async fn assignments(pool: &SqlitePool, user: &User) -> Result<Assignments, 
     })
 }
 pub async fn set_assignment(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     input: AssignmentInput,
 ) -> Result<AssignmentResult, ApiError> {
     auth::require_admin(user)?;
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let admin: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND active=1 AND role='admin')",
-    )
-    .bind(&user.id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !admin {
-        return Err(ApiError(ErrorCode::Forbidden));
-    }
-    let valid:bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users u,wikis w JOIN agents g ON g.id=w.agent_id WHERE u.id=? AND u.active=1 AND w.id=? AND g.active=1)").bind(&input.user_id).bind(&input.wiki_id).fetch_one(&mut *tx).await?;
-    if !valid {
-        return Err(ApiError(ErrorCode::InvalidInput));
-    }
-    let assigned = matches!(input.action, AssignmentAction::Grant);
-    if assigned {
-        sqlx::query("INSERT INTO wiki_assignments(user_id,wiki_id,assigned_by,assigned_at) VALUES(?,?,?,?) ON CONFLICT(user_id,wiki_id) DO NOTHING").bind(&input.user_id).bind(&input.wiki_id).bind(&user.id).bind(db::now()).execute(&mut *tx).await?;
-    } else {
-        sqlx::query("DELETE FROM wiki_assignments WHERE user_id=? AND wiki_id=?")
+    let user = user.clone();
+    db::write(pool, move |tx| {
+        let user = user.clone();
+        let input = input.clone();
+        Box::pin(async move {
+            let admin: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND active = true AND role = 'admin')",
+            )
+            .bind(&user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !admin {
+                return Err(ApiError(ErrorCode::Forbidden));
+            }
+            let valid: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM users u, wikis w JOIN agents g ON g.id = w.agent_id WHERE u.id = $1 AND u.active = true AND w.id = $2 AND g.active = true)",
+            )
             .bind(&input.user_id)
             .bind(&input.wiki_id)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await?;
-    }
-    tx.commit().await?;
-    Ok(AssignmentResult {
-        user_id: input.user_id,
-        wiki_id: input.wiki_id,
-        assigned,
+            if !valid {
+                return Err(ApiError(ErrorCode::InvalidInput));
+            }
+            let assigned = matches!(input.action, AssignmentAction::Grant);
+            if assigned {
+                sqlx::query(
+                    "INSERT INTO wiki_assignments(user_id,wiki_id,assigned_by,assigned_at) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,wiki_id) DO NOTHING",
+                )
+                .bind(&input.user_id)
+                .bind(&input.wiki_id)
+                .bind(&user.id)
+                .bind(db::now())
+                .execute(&mut *tx)
+                .await?;
+            } else {
+                sqlx::query("DELETE FROM wiki_assignments WHERE user_id = $1 AND wiki_id = $2")
+                    .bind(&input.user_id)
+                    .bind(&input.wiki_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            Ok(AssignmentResult {
+                user_id: input.user_id,
+                wiki_id: input.wiki_id,
+                assigned,
+            })
+        })
     })
+    .await
 }
-pub async fn wikis(pool: &SqlitePool, user: &User) -> Result<Items<Wiki>, ApiError> {
+pub async fn wikis(pool: &PgPool, user: &User) -> Result<Items<Wiki>, ApiError> {
     let nexus_configured: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM nexus_detection_config WHERE id = 1)")
             .fetch_one(pool)
             .await?;
-    let rows: Vec<(String, String, String, Option<i64>)> = if nexus_configured {
+    let rows: Vec<(String, String, String, Option<i32>)> = if nexus_configured {
         sqlx::query_as(
             "SELECT w.id, w.agent_id, w.name, g.port
              FROM wikis w
              JOIN agents g ON g.id = w.agent_id
              WHERE g.source_origin = 'sipi_nexus'
-                OR EXISTS(SELECT 1 FROM wiki_assignments a WHERE a.user_id = ?1 AND a.wiki_id = w.id)
+                OR EXISTS(SELECT 1 FROM wiki_assignments a WHERE a.user_id = $1 AND a.wiki_id = w.id)
              ORDER BY w.name, w.id",
         )
         .bind(&user.id)
@@ -246,7 +266,7 @@ pub async fn wikis(pool: &SqlitePool, user: &User) -> Result<Items<Wiki>, ApiErr
         .await?
     } else {
         sqlx::query_as(
-            "SELECT w.id,w.agent_id,w.name,g.port FROM wikis w JOIN wiki_assignments a ON a.wiki_id=w.id JOIN agents g ON g.id=w.agent_id WHERE a.user_id=? AND g.active=1 ORDER BY w.name,w.id",
+            "SELECT w.id,w.agent_id,w.name,g.port FROM wikis w JOIN wiki_assignments a ON a.wiki_id=w.id JOIN agents g ON g.id=w.agent_id WHERE a.user_id=$1 AND g.active = true ORDER BY w.name,w.id",
         )
         .bind(&user.id)
         .fetch_all(pool)
@@ -268,9 +288,9 @@ pub async fn wikis(pool: &SqlitePool, user: &User) -> Result<Items<Wiki>, ApiErr
 use crate::access;
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use sqlx::{Row, SqliteConnection, sqlite::SqliteRow};
+use sqlx::{Row, PgConnection, postgres::PgRow};
 
-async fn admin_wiki_items(conn: &mut SqliteConnection) -> Result<Vec<WikiAdminItem>, ApiError> {
+async fn admin_wiki_items(conn: &mut PgConnection) -> Result<Vec<WikiAdminItem>, ApiError> {
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT w.id,w.name,g.id,g.name FROM wikis w JOIN agents g ON g.id=w.agent_id ORDER BY w.name,w.id",
     )
@@ -289,12 +309,12 @@ async fn admin_wiki_items(conn: &mut SqliteConnection) -> Result<Vec<WikiAdminIt
         .collect())
 }
 
-pub async fn admin_wikis(pool: &SqlitePool, user: &User) -> Result<WikiAdminIndex, ApiError> {
+pub async fn admin_wikis(pool: &PgPool, user: &User) -> Result<WikiAdminIndex, ApiError> {
     let mut tx = pool.begin().await?;
     access::admin_on(&mut tx, &user.id).await?;
     let items = admin_wiki_items(&mut tx).await?;
     let agents: Vec<(String, String)> = sqlx::query_as(
-        "SELECT g.id,g.name FROM agents g WHERE g.active=1
+        "SELECT g.id,g.name FROM agents g WHERE g.active = true
          AND NOT EXISTS(SELECT 1 FROM wikis w WHERE w.agent_id=g.id) ORDER BY g.name,g.id",
     )
     .fetch_all(&mut *tx)
@@ -310,7 +330,7 @@ pub async fn admin_wikis(pool: &SqlitePool, user: &User) -> Result<WikiAdminInde
 }
 
 pub async fn admin_agents(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
 ) -> Result<Items<AgentOnboardingItem>, ApiError> {
     let mut tx = pool.begin().await?;
@@ -354,13 +374,13 @@ type AgentProjection = (
 );
 
 pub async fn connection_config(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     agent: &str,
 ) -> Result<Option<ConnectionSummary>, ApiError> {
     let mut tx = pool.begin().await?;
     access::admin_on(&mut tx, &user.id).await?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?)")
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agents WHERE id=$1)")
         .bind(agent)
         .fetch_one(&mut *tx)
         .await?;
@@ -368,7 +388,7 @@ pub async fn connection_config(
         return Err(ApiError(ErrorCode::InvalidInput));
     }
     let config: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT destination_id,expected_identity,revision FROM agent_connections WHERE agent_id=?",
+        "SELECT destination_id,expected_identity,revision FROM agent_connections WHERE agent_id=$1",
     )
     .bind(agent)
     .fetch_optional(&mut *tx)
@@ -384,7 +404,7 @@ pub async fn connection_config(
 }
 
 pub async fn save_connection(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     agent: &str,
     config: ConnectionInput,
@@ -398,7 +418,7 @@ pub async fn save_connection(
         );
         Box::pin(async move {
             access::admin_on(conn, &user).await?;
-            let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agents WHERE id=?)")
+            let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agents WHERE id=$1)")
                 .bind(&agent)
                 .fetch_one(&mut *conn)
                 .await?;
@@ -407,10 +427,10 @@ pub async fn save_connection(
             }
             let revision: String = sqlx::query_scalar(
                 "INSERT INTO agent_connections(agent_id,destination_id,expected_identity,revision)
-                 VALUES(?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET
-                   revision=CASE WHEN destination_id=excluded.destination_id
-                                  AND expected_identity=excluded.expected_identity
-                                 THEN revision ELSE excluded.revision END,
+                 VALUES($1,$2,$3,$4) ON CONFLICT(agent_id) DO UPDATE SET
+                   revision=CASE WHEN agent_connections.destination_id=excluded.destination_id
+                                  AND agent_connections.expected_identity=excluded.expected_identity
+                                 THEN agent_connections.revision ELSE excluded.revision END,
                    destination_id=excluded.destination_id,expected_identity=excluded.expected_identity
                  RETURNING revision",
             )
@@ -431,7 +451,7 @@ pub async fn save_connection(
 }
 
 pub async fn register_agent(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     input: AgentRegistration,
 ) -> Result<AgentOnboardingItem, ApiError> {
@@ -447,7 +467,7 @@ pub async fn register_agent(
             }
             text(&name)?;
             let result =
-                sqlx::query("INSERT INTO agents(id,name) VALUES(?,?) ON CONFLICT(id) DO NOTHING")
+                sqlx::query("INSERT INTO agents(id,name) VALUES($1,$2) ON CONFLICT(id) DO NOTHING")
                     .bind(&id)
                     .bind(&name)
                     .execute(conn)
@@ -467,7 +487,7 @@ pub async fn register_agent(
 }
 
 pub async fn wiki_activity(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
 ) -> Result<Items<WikiActivitySummary>, ApiError> {
     let mut tx = pool.begin().await?;
@@ -481,17 +501,17 @@ pub async fn wiki_activity(
             Err(error) => return Err(error),
         };
         let (record_count, source_count): (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT count(*) FROM records WHERE wiki_id=?),
-                    (SELECT count(*) FROM original_sources WHERE wiki_id=?)",
+            "SELECT (SELECT count(*) FROM records WHERE wiki_id=$1),
+                    (SELECT count(*) FROM original_sources WHERE wiki_id=$2)",
         )
         .bind(&wiki.id)
         .bind(&wiki.id)
         .fetch_one(&mut *tx)
         .await?;
         let events: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT e.created_at, CASE WHEN ? THEN u.username END
+            "SELECT e.created_at, CASE WHEN $1 THEN u.username END
              FROM wiki_events e JOIN users u ON u.id=e.actor_id
-             WHERE e.wiki_id=? AND e.action IN
+             WHERE e.wiki_id=$2 AND e.action IN
                ('record_created','source_created','revision_saved','proposal_pending','conflict_resolved')
              ORDER BY rtrim(e.created_at,'Z') DESC,e.sequence DESC LIMIT 10",
         )
@@ -518,7 +538,7 @@ pub async fn wiki_activity(
 }
 
 pub async fn create_wiki(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     input: WikiCreateInput,
 ) -> Result<WikiAdminItem, ApiError> {
@@ -536,13 +556,13 @@ pub async fn create_wiki(
             access::admin_on(conn, &user_id).await?;
             text(&name)?;
             let agent_name: String =
-                sqlx::query_scalar("SELECT name FROM agents WHERE id=? AND active=1")
+                sqlx::query_scalar("SELECT name FROM agents WHERE id=$1 AND active = true")
                     .bind(&agent_id)
                     .fetch_optional(&mut *conn)
                     .await?
                     .ok_or(ApiError(ErrorCode::InvalidInput))?;
             let result = sqlx::query(
-                "INSERT INTO wikis(id,agent_id,name) VALUES(?,?,?) ON CONFLICT(agent_id) DO NOTHING",
+                "INSERT INTO wikis(id,agent_id,name) VALUES($1,$2,$3) ON CONFLICT(agent_id) DO NOTHING",
             )
             .bind(&wiki_id)
             .bind(&agent_id)
@@ -602,7 +622,7 @@ fn now_unix() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
-fn summary(row: &SqliteRow) -> Result<RecordSummary, ApiError> {
+fn summary(row: &PgRow) -> Result<RecordSummary, ApiError> {
     Ok(RecordSummary {
         id: row.try_get("id")?,
         wiki_id: row.try_get("wiki_id")?,
@@ -612,15 +632,15 @@ fn summary(row: &SqliteRow) -> Result<RecordSummary, ApiError> {
         project_id: row.try_get("project_id")?,
         client_id: row.try_get("client_id")?,
         head_revision_id: row.try_get("head_revision_id")?,
-        generation: row.try_get("generation")?,
+        generation: i64::from(row.try_get::<i32, _>("generation")?),
         state: parse_enum(row.try_get("state")?)?,
     })
 }
-fn revision(row: &SqliteRow) -> Result<Revision, ApiError> {
+fn revision(row: &PgRow) -> Result<Revision, ApiError> {
     revision_with_ids(row, row.try_get("id")?, row.try_get("record_id")?)
 }
 
-fn revision_with_ids(row: &SqliteRow, id: String, record_id: String) -> Result<Revision, ApiError> {
+fn revision_with_ids(row: &PgRow, id: String, record_id: String) -> Result<Revision, ApiError> {
     Ok(Revision {
         id,
         record_id,
@@ -632,7 +652,7 @@ fn revision_with_ids(row: &SqliteRow, id: String, record_id: String) -> Result<R
         epistemic_kind: parse_enum(row.try_get("epistemic_kind")?)?,
     })
 }
-fn source_row(row: &SqliteRow) -> Result<Source, ApiError> {
+fn source_row(row: &PgRow) -> Result<Source, ApiError> {
     Ok(Source {
         id: row.try_get("id")?,
         wiki_id: row.try_get("wiki_id")?,
@@ -646,11 +666,11 @@ fn source_row(row: &SqliteRow) -> Result<Source, ApiError> {
     })
 }
 async fn record_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     wiki: &str,
     record: &str,
 ) -> Result<RecordSummary, ApiError> {
-    let row = sqlx::query("SELECT * FROM records WHERE wiki_id=? AND id=?")
+    let row = sqlx::query("SELECT * FROM records WHERE wiki_id=$1 AND id=$2")
         .bind(wiki)
         .bind(record)
         .fetch_optional(conn)
@@ -659,7 +679,7 @@ async fn record_on(
     summary(&row)
 }
 async fn source_ids_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     wiki: &str,
     sources: &[String],
 ) -> Result<(), ApiError> {
@@ -669,7 +689,7 @@ async fn source_ids_on(
             return Err(ApiError(ErrorCode::InvalidInput));
         }
         let present: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM original_sources WHERE wiki_id=? AND id=?)",
+            "SELECT EXISTS(SELECT 1 FROM original_sources WHERE wiki_id=$1 AND id=$2)",
         )
         .bind(wiki)
         .bind(source)
@@ -682,7 +702,7 @@ async fn source_ids_on(
     Ok(())
 }
 async fn project_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     project: Option<&str>,
     client: Option<&str>,
 ) -> Result<(), ApiError> {
@@ -693,7 +713,7 @@ async fn project_on(
         }
     }
     if let Some(client) = client {
-        let present: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM clients WHERE id=?)")
+        let present: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM clients WHERE id=$1)")
             .bind(client)
             .fetch_one(&mut *conn)
             .await?;
@@ -704,33 +724,33 @@ async fn project_on(
     Ok(())
 }
 async fn project_client_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     project: &str,
 ) -> Result<Option<String>, ApiError> {
-    sqlx::query_scalar("SELECT client_id FROM projects WHERE id=?")
+    sqlx::query_scalar("SELECT client_id FROM projects WHERE id=$1")
         .bind(project)
         .fetch_optional(conn)
         .await?
         .ok_or(ApiError(ErrorCode::InvalidInput))
 }
 async fn event(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     wiki: &str,
     actor: &str,
     action: &str,
     reference: &str,
 ) -> Result<(), ApiError> {
-    sqlx::query("INSERT INTO wiki_events(id,wiki_id,actor_id,action,reference_id,created_at) VALUES(?,?,?,?,?,?)").bind(id()).bind(wiki).bind(actor).bind(action).bind(reference).bind(db::now()).execute(conn).await?;
+    sqlx::query("INSERT INTO wiki_events(id,wiki_id,actor_id,action,reference_id,created_at) VALUES($1,$2,$3,$4,$5,$6)").bind(id()).bind(wiki).bind(actor).bind(action).bind(reference).bind(db::now()).execute(conn).await?;
     Ok(())
 }
 async fn add_revision(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     revision: &Revision,
     sources: &[String],
 ) -> Result<(), ApiError> {
-    sqlx::query("INSERT INTO revisions(id,record_id,parent_revision_id,body_markdown,author_id,author_agent_id,created_at,epistemic_kind) VALUES(?,?,?,?,?,?,?,?)").bind(&revision.id).bind(&revision.record_id).bind(&revision.parent_revision_id).bind(&revision.body_markdown).bind(&revision.author_id).bind(&revision.author_agent_id).bind(&revision.created_at).bind(enum_value(&revision.epistemic_kind)).execute(&mut *conn).await?;
+    sqlx::query("INSERT INTO revisions(id,record_id,parent_revision_id,body_markdown,author_id,author_agent_id,created_at,epistemic_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&revision.id).bind(&revision.record_id).bind(&revision.parent_revision_id).bind(&revision.body_markdown).bind(&revision.author_id).bind(&revision.author_agent_id).bind(&revision.created_at).bind(enum_value(&revision.epistemic_kind)).execute(&mut *conn).await?;
     for source in sources {
-        sqlx::query("INSERT INTO source_references(revision_id,source_id) VALUES(?,?)")
+        sqlx::query("INSERT INTO source_references(revision_id,source_id) VALUES($1,$2)")
             .bind(&revision.id)
             .bind(source)
             .execute(&mut *conn)
@@ -739,19 +759,19 @@ async fn add_revision(
     Ok(())
 }
 async fn detail_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     wiki: &str,
     record: &str,
 ) -> Result<RecordDetail, ApiError> {
     let summary = record_on(conn, wiki, record).await?;
-    let row = sqlx::query("SELECT * FROM revisions WHERE id=? AND record_id=?")
+    let row = sqlx::query("SELECT * FROM revisions WHERE id=$1 AND record_id=$2")
         .bind(&summary.head_revision_id)
         .bind(record)
         .fetch_one(&mut *conn)
         .await?;
     let revision = revision(&row)?;
-    let sources=sqlx::query("SELECT s.* FROM original_sources s JOIN source_references f ON f.source_id=s.id WHERE f.revision_id=? AND s.wiki_id=? ORDER BY s.id").bind(&revision.id).bind(wiki).fetch_all(&mut *conn).await?.iter().map(source_row).collect::<Result<Vec<_>,_>>()?;
-    let rows:Vec<(String,String,String)>=sqlx::query_as("SELECT source_record_id,target_record_id,relation FROM record_links WHERE source_record_id=? ORDER BY target_record_id,relation").bind(record).fetch_all(&mut *conn).await?;
+    let sources=sqlx::query("SELECT s.* FROM original_sources s JOIN source_references f ON f.source_id=s.id WHERE f.revision_id=$1 AND s.wiki_id=$2 ORDER BY s.id").bind(&revision.id).bind(wiki).fetch_all(&mut *conn).await?.iter().map(source_row).collect::<Result<Vec<_>,_>>()?;
+    let rows:Vec<(String,String,String)>=sqlx::query_as("SELECT source_record_id,target_record_id,relation FROM record_links WHERE source_record_id=$1 ORDER BY target_record_id,relation").bind(record).fetch_all(&mut *conn).await?;
     let links = rows
         .into_iter()
         .map(
@@ -763,7 +783,7 @@ async fn detail_on(
         )
         .collect();
     let review = sqlx::query(
-        "SELECT * FROM knowledge_reviews WHERE revision_id=? ORDER BY sequence DESC LIMIT 1",
+        "SELECT * FROM knowledge_reviews WHERE revision_id=$1 ORDER BY sequence DESC LIMIT 1",
     )
     .bind(&revision.id)
     .fetch_optional(&mut *conn)
@@ -788,7 +808,7 @@ async fn detail_on(
 }
 
 pub async fn create_source(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     input: SourceInput,
@@ -800,21 +820,21 @@ pub async fn create_source(
         text(&input.body)?;text(&input.origin_kind)?;text(&input.origin_ref)?;
         project_on(conn,input.project_id.as_deref(),None).await?;
         let source=Source{id:id(),wiki_id:wiki,content_hash:format!("{:x}",Sha256::digest(input.body.as_bytes())),body:input.body,origin_kind:input.origin_kind,origin_ref:input.origin_ref,project_id:input.project_id,contributor_id:user.id,received_at:db::now()};
-        sqlx::query("INSERT INTO original_sources(id,wiki_id,body,content_hash,origin_kind,origin_ref,project_id,contributor_id,received_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(&source.id).bind(&source.wiki_id).bind(&source.body).bind(&source.content_hash).bind(&source.origin_kind).bind(&source.origin_ref).bind(&source.project_id).bind(&source.contributor_id).bind(&source.received_at).execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO original_sources(id,wiki_id,body,content_hash,origin_kind,origin_ref,project_id,contributor_id,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(&source.id).bind(&source.wiki_id).bind(&source.body).bind(&source.content_hash).bind(&source.origin_kind).bind(&source.origin_ref).bind(&source.project_id).bind(&source.contributor_id).bind(&source.received_at).execute(&mut *conn).await?;
         event(conn,&source.wiki_id,&source.contributor_id,"source_created",&source.id).await?;
         Ok(source)
     })}).await
 }
 
 pub async fn get_source(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     source: &str,
 ) -> Result<Source, ApiError> {
     let mut tx = pool.begin().await?;
     access::wiki_access_on(&mut tx, &user.id, wiki, false).await?;
-    let row = sqlx::query("SELECT * FROM original_sources WHERE wiki_id=? AND id=?")
+    let row = sqlx::query("SELECT * FROM original_sources WHERE wiki_id=$1 AND id=$2")
         .bind(wiki)
         .bind(source)
         .fetch_optional(&mut *tx)
@@ -832,7 +852,7 @@ pub(crate) enum SourceScope {
 }
 
 async fn project_source_ids_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     wiki: &str,
     project: &str,
     ids: &[String],
@@ -840,7 +860,7 @@ async fn project_source_ids_on(
     if ids.is_empty() {
         return Ok(());
     }
-    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+    let mut query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
         "SELECT count(*) FROM original_sources WHERE wiki_id=",
     );
     query
@@ -863,7 +883,7 @@ async fn project_source_ids_on(
 /// Persists a record without authorizing it. The caller must verify the actor,
 /// write permission, and applicable scope in this same transaction on every call.
 pub(crate) async fn create_record_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     author: &str,
     wiki: &str,
     mut input: RecordInput,
@@ -874,7 +894,7 @@ pub(crate) async fn create_record_on(
     text(&input.body_markdown)?;
     let hash = fingerprint((wiki, &input))?;
     let previous: Option<(String, String)> = sqlx::query_as(
-        "SELECT payload_hash,record_id FROM record_submissions WHERE author_id=? AND submission_id=?",
+        "SELECT payload_hash,record_id FROM record_submissions WHERE author_id=$1 AND submission_id=$2",
     )
     .bind(author)
     .bind(&input.submission_id)
@@ -917,7 +937,7 @@ pub(crate) async fn create_record_on(
         epistemic_kind: input.epistemic_kind,
     };
     sqlx::query(
-        "INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES(?,?,?,?,?,?,?,1,'active')",
+        "INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES($1,$2,$3,$4,$5,$6,$7,1,'active')",
     )
     .bind(&record)
     .bind(wiki)
@@ -929,8 +949,9 @@ pub(crate) async fn create_record_on(
     .execute(&mut *conn)
     .await?;
     add_revision(conn, &revision, &input.source_ids).await?;
+    crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
     sqlx::query(
-        "INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES(?,?,?,?)",
+        "INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES($1,$2,$3,$4)",
     )
     .bind(author)
     .bind(&input.submission_id)
@@ -943,7 +964,7 @@ pub(crate) async fn create_record_on(
 }
 
 pub async fn create_record(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     input: RecordInput,
@@ -952,7 +973,7 @@ pub async fn create_record(
 }
 
 async fn create_owned_record(
-    pool: &SqlitePool,
+    pool: &PgPool,
     contributor: &str,
     wiki: &str,
     agent_id: Option<&str>,
@@ -968,7 +989,7 @@ async fn create_owned_record(
         }
         input.submission_id=submission(&input.submission_id)?;text(&input.title)?;text(&input.body_markdown)?;
         let hash=fingerprint((&wiki,&input))?;
-        let previous:Option<(String,String,Option<String>)>=sqlx::query_as("SELECT s.payload_hash,s.record_id,v.author_agent_id FROM record_submissions s JOIN revisions v ON v.record_id=s.record_id AND v.parent_revision_id IS NULL WHERE s.author_id=? AND s.submission_id=?").bind(&contributor).bind(&input.submission_id).fetch_optional(&mut *conn).await?;
+        let previous:Option<(String,String,Option<String>)>=sqlx::query_as("SELECT s.payload_hash,s.record_id,v.author_agent_id FROM record_submissions s JOIN revisions v ON v.record_id=s.record_id AND v.parent_revision_id IS NULL WHERE s.author_id=$1 AND s.submission_id=$2").bind(&contributor).bind(&input.submission_id).fetch_optional(&mut *conn).await?;
         if let Some((previous_hash,record,previous_agent))=previous {
             if previous_agent != agent_id || previous_hash!=hash {return Err(ApiError(ErrorCode::IdempotencyConflict));}
             return detail_on(conn,&wiki,&record).await;
@@ -977,16 +998,17 @@ async fn create_owned_record(
         project_on(conn,input.project_id.as_deref(),input.client_id.as_deref()).await?;
         source_ids_on(conn,&wiki,&input.source_ids).await?;
         let record=id();let revision=Revision{id:id(),record_id:record.clone(),parent_revision_id:None,body_markdown:input.body_markdown,author_id:contributor.clone(),author_agent_id:agent_id,created_at:db::now(),epistemic_kind:input.epistemic_kind};
-        sqlx::query("INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES(?,?,?,?,?,?,?,1,'active')").bind(&record).bind(&wiki).bind(enum_value(&input.kind)).bind(&input.title).bind(&input.project_id).bind(&input.client_id).bind(&revision.id).execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES($1,$2,$3,$4,$5,$6,$7,1,'active')").bind(&record).bind(&wiki).bind(enum_value(&input.kind)).bind(&input.title).bind(&input.project_id).bind(&input.client_id).bind(&revision.id).execute(&mut *conn).await?;
         add_revision(conn,&revision,&input.source_ids).await?;
-        sqlx::query("INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES(?,?,?,?)").bind(&contributor).bind(&input.submission_id).bind(hash).bind(&record).execute(&mut *conn).await?;
+        crate::semantic_index::enqueue_revision_jobs_on(conn,&record,&revision.id).await?;
+        sqlx::query("INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES($1,$2,$3,$4)").bind(&contributor).bind(&input.submission_id).bind(hash).bind(&record).execute(&mut *conn).await?;
         event(conn,&wiki,&contributor,"record_created",&record).await?;
         detail_on(conn,&wiki,&record).await
     })}).await
 }
 
 pub async fn get_record(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     record: &str,
@@ -1013,7 +1035,7 @@ pub async fn get_record(
 }
 
 pub async fn contribute_as_agent(
-    pool: &SqlitePool,
+    pool: &PgPool,
     agent: Option<&crate::integrations::VerifiedAgent>,
     input: RecordInput,
 ) -> Result<RecordDetail, ApiError> {
@@ -1029,7 +1051,7 @@ pub async fn contribute_as_agent(
 }
 
 pub async fn agent_records(
-    pool: &SqlitePool,
+    pool: &PgPool,
     agent: Option<&crate::integrations::VerifiedAgent>,
     query: RecordQuery,
 ) -> Result<Vec<RecordDetail>, ApiError> {
@@ -1048,14 +1070,14 @@ pub async fn agent_records(
 }
 
 async fn agent_owner_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     agent_id: &str,
     wiki: &str,
     contributor: &str,
 ) -> Result<(), ApiError> {
     let bound: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM wikis w JOIN users u ON u.id=?
-                        WHERE w.id=? AND w.agent_id=? AND u.active=1 AND u.role='programmer')",
+        "SELECT EXISTS (SELECT 1 FROM wikis w JOIN users u ON u.id=$1
+                        WHERE w.id=$2 AND w.agent_id=$3 AND u.active = true AND u.role='programmer')",
     )
     .bind(contributor)
     .bind(wiki)
@@ -1073,7 +1095,7 @@ async fn agent_owner_on(
 /// A valid scope with no matching RFDs returns an empty list.
 #[cfg(feature = "spec001-exchange-contract")]
 pub async fn retrieve_rfds(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     project: &str,
@@ -1092,18 +1114,17 @@ pub async fn retrieve_rfds(
     let rows = sqlx::query(
         "SELECT r.*, v.id AS matched_revision_id, v.parent_revision_id,
                 v.body_markdown, v.author_id, v.author_agent_id, v.created_at, v.epistemic_kind,
-                (SELECT json_group_array(json_object(
+                COALESCE((SELECT json_agg(json_build_object(
                     'source_id', p.id, 'origin_kind', p.origin_kind,
-                    'origin_ref', p.origin_ref, 'locator', p.locator))
+                    'origin_ref', p.origin_ref, 'locator', p.locator) ORDER BY p.id COLLATE \"C\")
                  FROM (SELECT s.id, s.origin_kind, s.origin_ref, f.locator
                        FROM source_references f JOIN original_sources s ON s.id = f.source_id
                        WHERE f.revision_id = v.id AND s.wiki_id = r.wiki_id
-                         AND s.project_id = r.project_id
-                       ORDER BY s.id) p) AS provenance
+                         AND s.project_id = r.project_id) p), '[]'::json)::text AS provenance
          FROM records r
          LEFT JOIN revisions v ON v.id = r.head_revision_id AND v.record_id = r.id
-         WHERE r.wiki_id = ? AND r.kind = 'rfd' AND r.project_id = ? AND r.client_id IS ?
-         ORDER BY r.id",
+         WHERE r.wiki_id = $1 AND r.kind = 'rfd' AND r.project_id = $2 AND r.client_id IS NOT DISTINCT FROM $3
+         ORDER BY r.id COLLATE \"C\"",
     )
     .bind(wiki)
     .bind(project)
@@ -1132,7 +1153,7 @@ pub async fn retrieve_rfds(
 }
 
 pub async fn records(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     query: RecordQuery,
@@ -1161,10 +1182,10 @@ fn record_limit(query: &RecordQuery) -> Result<u32, ApiError> {
 }
 
 async fn proposal_result(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     proposal_id: &str,
 ) -> Result<(u16, ProposalResult), ApiError> {
-    let row=sqlx::query("SELECT p.id,p.record_id,p.proposed_revision_id,r.generation,r.state FROM edit_proposals p JOIN records r ON r.id=p.record_id WHERE p.id=?").bind(proposal_id).fetch_one(conn).await?;
+    let row=sqlx::query("SELECT p.id,p.record_id,p.proposed_revision_id,r.generation,r.state FROM edit_proposals p JOIN records r ON r.id=p.record_id WHERE p.id=$1").bind(proposal_id).fetch_one(conn).await?;
     let pending = row.try_get::<String, _>("state")? == "conflicted";
     Ok((
         if pending { 202 } else { 201 },
@@ -1177,13 +1198,13 @@ async fn proposal_result(
             } else {
                 ProposalState::Active
             },
-            generation: row.try_get("generation")?,
+            generation: i64::from(row.try_get::<i32, _>("generation")?),
         },
     ))
 }
 
 pub async fn propose(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     record: &str,
@@ -1211,44 +1232,45 @@ pub async fn propose(
         }
         input.submission_id=submission(&input.submission_id)?;text(&input.body_markdown)?;
         let hash=fingerprint((&wiki,&record,&input))?;
-        let previous:Option<(String,String)>=sqlx::query_as("SELECT payload_hash,id FROM edit_proposals WHERE author_id=? AND submission_id=?").bind(&user.id).bind(&input.submission_id).fetch_optional(&mut *conn).await?;
+        let previous:Option<(String,String)>=sqlx::query_as("SELECT payload_hash,id FROM edit_proposals WHERE author_id=$1 AND submission_id=$2").bind(&user.id).bind(&input.submission_id).fetch_optional(&mut *conn).await?;
         if let Some((previous_hash,proposal))=previous {
             if previous_hash!=hash {return Err(ApiError(ErrorCode::IdempotencyConflict));}
             return proposal_result(conn,&proposal).await;
         }
-        let valid_base:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM revisions WHERE id=? AND record_id=?)").bind(&input.base_revision_id).bind(&record).fetch_one(&mut *conn).await?;
+        let valid_base:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM revisions WHERE id=$1 AND record_id=$2)").bind(&input.base_revision_id).bind(&record).fetch_one(&mut *conn).await?;
         if !valid_base {return Err(ApiError(ErrorCode::InvalidInput));}
         source_ids_on(conn,&wiki,&input.source_ids).await?;
         let revision=Revision{id:id(),record_id:record.clone(),parent_revision_id:Some(input.base_revision_id.clone()),body_markdown:input.body_markdown,author_id:user.id.clone(),author_agent_id:None,created_at:db::now(),epistemic_kind:input.epistemic_kind};
         add_revision(conn,&revision,&input.source_ids).await?;
-        let proposal=id();let generation=current.generation+1;
+        let proposal=id();let generation=i32::try_from(current.generation+1).map_err(|_| ApiError(ErrorCode::InvalidInput))?;
         let active=current.state==RecordState::Active && current.head_revision_id==input.base_revision_id;
-        sqlx::query("INSERT INTO edit_proposals(id,record_id,base_revision_id,proposed_revision_id,submission_id,payload_hash,author_id,created_at,state) VALUES(?,?,?,?,?,?,?,?,?)").bind(&proposal).bind(&record).bind(&input.base_revision_id).bind(&revision.id).bind(&input.submission_id).bind(hash).bind(&user.id).bind(&revision.created_at).bind(if active {"active"}else{"pending"}).execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO edit_proposals(id,record_id,base_revision_id,proposed_revision_id,submission_id,payload_hash,author_id,created_at,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(&proposal).bind(&record).bind(&input.base_revision_id).bind(&revision.id).bind(&input.submission_id).bind(hash).bind(&user.id).bind(&revision.created_at).bind(if active {"active"}else{"pending"}).execute(&mut *conn).await?;
         if active {
-            sqlx::query("UPDATE records SET head_revision_id=?,generation=?,state='active' WHERE id=?").bind(&revision.id).bind(generation).bind(&record).execute(&mut *conn).await?;
+            sqlx::query("UPDATE records SET head_revision_id=$1,generation=$2,state='active' WHERE id=$3").bind(&revision.id).bind(generation).bind(&record).execute(&mut *conn).await?;
+            crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
         } else {
-            let open:Option<String>=sqlx::query_scalar("SELECT id FROM edit_conflicts WHERE record_id=? AND state='pending'").bind(&record).fetch_optional(&mut *conn).await?;
+            let open:Option<String>=sqlx::query_scalar("SELECT id FROM edit_conflicts WHERE record_id=$1 AND state='pending'").bind(&record).fetch_optional(&mut *conn).await?;
             let conflict=if let Some(conflict)=open {
-                sqlx::query("UPDATE edit_conflicts SET generation=? WHERE id=?").bind(generation).bind(&conflict).execute(&mut *conn).await?;
-                sqlx::query("UPDATE records SET generation=? WHERE id=?").bind(generation).bind(&record).execute(&mut *conn).await?;
+                sqlx::query("UPDATE edit_conflicts SET generation=$1 WHERE id=$2").bind(generation).bind(&conflict).execute(&mut *conn).await?;
+                sqlx::query("UPDATE records SET generation=$1 WHERE id=$2").bind(generation).bind(&record).execute(&mut *conn).await?;
                 conflict
             } else {
                 let conflict=id();
-                sqlx::query("INSERT INTO edit_conflicts(id,record_id,base_revision_id,generation,state) VALUES(?,?,?,?,'pending')").bind(&conflict).bind(&record).bind(&input.base_revision_id).bind(generation).execute(&mut *conn).await?;
-                let existing:Option<String>=sqlx::query_scalar("SELECT id FROM edit_proposals WHERE record_id=? AND proposed_revision_id=?").bind(&record).bind(&current.head_revision_id).fetch_optional(&mut *conn).await?;
+                sqlx::query("INSERT INTO edit_conflicts(id,record_id,base_revision_id,generation,state) VALUES($1,$2,$3,$4,'pending')").bind(&conflict).bind(&record).bind(&input.base_revision_id).bind(generation).execute(&mut *conn).await?;
+                let existing:Option<String>=sqlx::query_scalar("SELECT id FROM edit_proposals WHERE record_id=$1 AND proposed_revision_id=$2").bind(&record).bind(&current.head_revision_id).fetch_optional(&mut *conn).await?;
                 let candidate=if let Some(existing)=existing {existing} else {
                     // A late edit also preserves a previous manual resolution as a candidate.
-                    let previous=sqlx::query("SELECT author_id,created_at FROM revisions WHERE id=? AND record_id=?").bind(&current.head_revision_id).bind(&record).fetch_one(&mut *conn).await?;
+                    let previous=sqlx::query("SELECT author_id,created_at FROM revisions WHERE id=$1 AND record_id=$2").bind(&current.head_revision_id).bind(&record).fetch_one(&mut *conn).await?;
                     let candidate=id();
-                    sqlx::query("INSERT INTO edit_proposals(id,record_id,base_revision_id,proposed_revision_id,submission_id,payload_hash,author_id,created_at,state) VALUES(?,?,?,?,?,?,?,?,'pending')").bind(&candidate).bind(&record).bind(&input.base_revision_id).bind(&current.head_revision_id).bind(id()).bind(fingerprint((&current.head_revision_id,&input.base_revision_id))?).bind(previous.try_get::<String,_>("author_id")?).bind(previous.try_get::<String,_>("created_at")?).execute(&mut *conn).await?;
+                    sqlx::query("INSERT INTO edit_proposals(id,record_id,base_revision_id,proposed_revision_id,submission_id,payload_hash,author_id,created_at,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'pending')").bind(&candidate).bind(&record).bind(&input.base_revision_id).bind(&current.head_revision_id).bind(id()).bind(fingerprint((&current.head_revision_id,&input.base_revision_id))?).bind(previous.try_get::<String,_>("author_id")?).bind(previous.try_get::<String,_>("created_at")?).execute(&mut *conn).await?;
                     candidate
                 };
-                sqlx::query("INSERT INTO conflict_candidates(conflict_id,proposal_id) VALUES(?,?)").bind(&conflict).bind(&candidate).execute(&mut *conn).await?;
-                sqlx::query("UPDATE edit_proposals SET state='pending' WHERE id=?").bind(&candidate).execute(&mut *conn).await?;
-                sqlx::query("UPDATE records SET head_revision_id=?,generation=?,state='conflicted' WHERE id=?").bind(&input.base_revision_id).bind(generation).bind(&record).execute(&mut *conn).await?;
+                sqlx::query("INSERT INTO conflict_candidates(conflict_id,proposal_id) VALUES($1,$2)").bind(&conflict).bind(&candidate).execute(&mut *conn).await?;
+                sqlx::query("UPDATE edit_proposals SET state='pending' WHERE id=$1").bind(&candidate).execute(&mut *conn).await?;
+                sqlx::query("UPDATE records SET head_revision_id=$1,generation=$2,state='conflicted' WHERE id=$3").bind(&input.base_revision_id).bind(generation).bind(&record).execute(&mut *conn).await?;
                 conflict
             };
-            sqlx::query("INSERT INTO conflict_candidates(conflict_id,proposal_id) VALUES(?,?)").bind(&conflict).bind(&proposal).execute(&mut *conn).await?;
+            sqlx::query("INSERT INTO conflict_candidates(conflict_id,proposal_id) VALUES($1,$2)").bind(&conflict).bind(&proposal).execute(&mut *conn).await?;
         }
         event(conn,&wiki,&user.id,if active {"revision_saved"}else{"proposal_pending"},&proposal).await?;
         proposal_result(conn,&proposal).await
@@ -1256,17 +1278,17 @@ pub async fn propose(
 }
 
 pub async fn conflicts(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
 ) -> Result<Items<Conflict>, ApiError> {
     let mut tx = pool.begin().await?;
     access::wiki_access_on(&mut tx, &user.id, wiki, false).await?;
-    let rows=sqlx::query("SELECT c.* FROM edit_conflicts c JOIN records r ON r.id=c.record_id WHERE r.wiki_id=? AND c.state='pending' ORDER BY c.id").bind(wiki).fetch_all(&mut *tx).await?;
+    let rows=sqlx::query("SELECT c.* FROM edit_conflicts c JOIN records r ON r.id=c.record_id WHERE r.wiki_id=$1 AND c.state='pending' ORDER BY c.id").bind(wiki).fetch_all(&mut *tx).await?;
     let mut items = vec![];
     for row in rows {
         let conflict_id: String = row.try_get("id")?;
-        let candidates=sqlx::query("SELECT p.id AS proposal_id,p.submission_id,p.base_revision_id,v.* FROM conflict_candidates c JOIN edit_proposals p ON p.id=c.proposal_id JOIN revisions v ON v.id=p.proposed_revision_id WHERE c.conflict_id=? ORDER BY p.created_at,p.id").bind(&conflict_id).fetch_all(&mut *tx).await?;
+        let candidates=sqlx::query("SELECT p.id AS proposal_id,p.submission_id,p.base_revision_id,v.* FROM conflict_candidates c JOIN edit_proposals p ON p.id=c.proposal_id JOIN revisions v ON v.id=p.proposed_revision_id WHERE c.conflict_id=$1 ORDER BY p.created_at,p.id").bind(&conflict_id).fetch_all(&mut *tx).await?;
         let proposals = candidates
             .iter()
             .map(|row| -> Result<_, ApiError> {
@@ -1282,7 +1304,7 @@ pub async fn conflicts(
             id: conflict_id,
             record_id: row.try_get("record_id")?,
             base_revision_id: row.try_get("base_revision_id")?,
-            generation: row.try_get("generation")?,
+            generation: i64::from(row.try_get::<i32, _>("generation")?),
             state: ConflictState::Pending,
             proposals,
         });
@@ -1292,7 +1314,7 @@ pub async fn conflicts(
 }
 
 pub async fn resolve(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     conflict: &str,
@@ -1305,23 +1327,25 @@ pub async fn resolve(
     db::write(pool,move|conn| {let user=user.clone();let wiki=wiki.clone();let conflict=conflict.clone();let input=input.clone();Box::pin(async move {
         access::admin_on(conn,&user.id).await?;access::wiki_access_on(conn,&user.id,&wiki,true).await?;
         text(&input.body_markdown)?;text(&input.reason)?;
-        let row=sqlx::query("SELECT c.* FROM edit_conflicts c JOIN records r ON r.id=c.record_id WHERE c.id=? AND r.wiki_id=?").bind(&conflict).bind(&wiki).fetch_optional(&mut *conn).await?.ok_or(ApiError(ErrorCode::NotFound))?;
-        if row.try_get::<String,_>("state")?!="pending" || row.try_get::<i64,_>("generation")?!=input.expected_generation {return Err(ApiError(ErrorCode::ConflictChanged));}
+        let row=sqlx::query("SELECT c.* FROM edit_conflicts c JOIN records r ON r.id=c.record_id WHERE c.id=$1 AND r.wiki_id=$2").bind(&conflict).bind(&wiki).fetch_optional(&mut *conn).await?.ok_or(ApiError(ErrorCode::NotFound))?;
+        if row.try_get::<String,_>("state")?!="pending" || i64::from(row.try_get::<i32,_>("generation")?)!=input.expected_generation {return Err(ApiError(ErrorCode::ConflictChanged));}
+        let expected_gen_i32 = i32::try_from(input.expected_generation).map_err(|_| ApiError(ErrorCode::InvalidInput))?;
         let record:String=row.try_get("record_id")?;
         source_ids_on(conn,&wiki,&input.source_ids).await?;
         let revision=Revision{id:id(),record_id:record.clone(),parent_revision_id:Some(row.try_get("base_revision_id")?),body_markdown:input.body_markdown,author_id:user.id.clone(),author_agent_id:None,created_at:db::now(),epistemic_kind:input.epistemic_kind};
         add_revision(conn,&revision,&input.source_ids).await?;
-        sqlx::query("INSERT INTO conflict_resolutions(id,conflict_id,expected_generation,result_revision_id,administrator_id,created_at,reason) VALUES(?,?,?,?,?,?,?)").bind(id()).bind(&conflict).bind(input.expected_generation).bind(&revision.id).bind(&user.id).bind(&revision.created_at).bind(&input.reason).execute(&mut *conn).await?;
-        sqlx::query("UPDATE edit_conflicts SET state='resolved' WHERE id=?").bind(&conflict).execute(&mut *conn).await?;
-        sqlx::query("UPDATE edit_proposals SET state='resolved' WHERE id IN(SELECT proposal_id FROM conflict_candidates WHERE conflict_id=?)").bind(&conflict).execute(&mut *conn).await?;
-        sqlx::query("UPDATE records SET head_revision_id=?,generation=generation+1,state='active' WHERE id=?").bind(&revision.id).bind(&record).execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO conflict_resolutions(id,conflict_id,expected_generation,result_revision_id,administrator_id,created_at,reason) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(id()).bind(&conflict).bind(expected_gen_i32).bind(&revision.id).bind(&user.id).bind(&revision.created_at).bind(&input.reason).execute(&mut *conn).await?;
+        sqlx::query("UPDATE edit_conflicts SET state='resolved' WHERE id=$1").bind(&conflict).execute(&mut *conn).await?;
+        sqlx::query("UPDATE edit_proposals SET state='resolved' WHERE id IN(SELECT proposal_id FROM conflict_candidates WHERE conflict_id=$1)").bind(&conflict).execute(&mut *conn).await?;
+        sqlx::query("UPDATE records SET head_revision_id=$1,generation=generation+1,state='active' WHERE id=$2").bind(&revision.id).bind(&record).execute(&mut *conn).await?;
+        crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
         event(conn,&wiki,&user.id,"conflict_resolved",&conflict).await?;
         detail_on(conn,&wiki,&record).await
     })}).await
 }
 
 pub async fn link(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     record: &str,
@@ -1333,16 +1357,16 @@ pub async fn link(
     db::write(pool,move|conn| {let user=user.clone();let wiki=wiki.clone();let record=record.clone();let input=input.clone();Box::pin(async move {
         access::wiki_access_on(conn,&user.id,&wiki,true).await?;record_on(conn,&wiki,&record).await?;
         text(&input.relation)?;
-        let target:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM records WHERE id=? AND wiki_id=?)").bind(&input.target_record_id).bind(&wiki).fetch_one(&mut *conn).await?;
+        let target:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM records WHERE id=$1 AND wiki_id=$2)").bind(&input.target_record_id).bind(&wiki).fetch_one(&mut *conn).await?;
         if !target {return Err(ApiError(ErrorCode::InvalidInput));}
-        sqlx::query("INSERT INTO record_links(source_record_id,target_record_id,relation) VALUES(?,?,?) ON CONFLICT DO NOTHING").bind(&record).bind(&input.target_record_id).bind(&input.relation).execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO record_links(source_record_id,target_record_id,relation) VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(&record).bind(&input.target_record_id).bind(&input.relation).execute(&mut *conn).await?;
         event(conn,&wiki,&user.id,"record_linked",&record).await?;
         Ok(RecordLink{source_record_id:record,target_record_id:input.target_record_id,relation:input.relation})
     })}).await
 }
 
-async fn maintenance_on(conn: &mut SqliteConnection, wiki: &str) -> Result<Maintenance, ApiError> {
-    let row = sqlx::query("SELECT * FROM wiki_maintenance WHERE wiki_id=?")
+async fn maintenance_on(conn: &mut PgConnection, wiki: &str) -> Result<Maintenance, ApiError> {
+    let row = sqlx::query("SELECT * FROM wiki_maintenance WHERE wiki_id=$1")
         .bind(wiki)
         .fetch_optional(conn)
         .await?;
@@ -1363,7 +1387,7 @@ async fn maintenance_on(conn: &mut SqliteConnection, wiki: &str) -> Result<Maint
 }
 
 pub async fn maintenance(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
 ) -> Result<Maintenance, ApiError> {
@@ -1375,7 +1399,7 @@ pub async fn maintenance(
 }
 
 pub async fn set_maintenance(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     input: MaintenanceInput,
@@ -1385,13 +1409,13 @@ pub async fn set_maintenance(
     db::write(pool,move|conn| {let user=user.clone();let wiki=wiki.clone();let input=input.clone();Box::pin(async move {
         access::wiki_access_on(conn,&user.id,&wiki,true).await?;
         let reviewed_at=if input.status==MaintenanceStatus::Reviewed {Some(db::now())}else{None};
-        sqlx::query("INSERT INTO wiki_maintenance(wiki_id,rules,status,reviewed_at) VALUES(?,?,?,?) ON CONFLICT(wiki_id) DO UPDATE SET rules=excluded.rules,status=excluded.status,reviewed_at=excluded.reviewed_at").bind(&wiki).bind(input.rules).bind(enum_value(&input.status)).bind(reviewed_at).execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO wiki_maintenance(wiki_id,rules,status,reviewed_at) VALUES($1,$2,$3,$4) ON CONFLICT(wiki_id) DO UPDATE SET rules=excluded.rules,status=excluded.status,reviewed_at=excluded.reviewed_at").bind(&wiki).bind(input.rules).bind(enum_value(&input.status)).bind(reviewed_at).execute(&mut *conn).await?;
         event(conn,&wiki,&user.id,"maintenance_updated",&wiki).await?;maintenance_on(conn,&wiki).await
     })}).await
 }
 
 pub async fn review(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
     record: &str,
@@ -1402,22 +1426,22 @@ pub async fn review(
     let record = record.to_owned();
     db::write(pool,move|conn| {let user=user.clone();let wiki=wiki.clone();let record=record.clone();let input=input.clone();Box::pin(async move {
         access::wiki_access_on(conn,&user.id,&wiki,true).await?;record_on(conn,&wiki,&record).await?;
-        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM revisions WHERE id=? AND record_id=?)").bind(&input.revision_id).bind(&record).fetch_one(&mut *conn).await?;
+        let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM revisions WHERE id=$1 AND record_id=$2)").bind(&input.revision_id).bind(&record).fetch_one(&mut *conn).await?;
         if !valid {return Err(ApiError(ErrorCode::InvalidInput));}
         let review=KnowledgeReview{revision_id:input.revision_id,result:input.result,reviewer_id:user.id.clone(),reviewed_at:db::now(),note:input.note};
-        sqlx::query("INSERT INTO knowledge_reviews(revision_id,result,reviewer_id,reviewed_at,note) VALUES(?,?,?,?,?)").bind(&review.revision_id).bind(enum_value(&review.result)).bind(&review.reviewer_id).bind(&review.reviewed_at).bind(&review.note).execute(&mut *conn).await?;
+        sqlx::query("INSERT INTO knowledge_reviews(revision_id,result,reviewer_id,reviewed_at,note) VALUES($1,$2,$3,$4,$5)").bind(&review.revision_id).bind(enum_value(&review.result)).bind(&review.reviewer_id).bind(&review.reviewed_at).bind(&review.note).execute(&mut *conn).await?;
         event(conn,&wiki,&user.id,"knowledge_reviewed",&review.revision_id).await?;Ok(review)
     })}).await
 }
 
 pub async fn events(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki: &str,
 ) -> Result<Items<WikiEvent>, ApiError> {
     let mut tx = pool.begin().await?;
     access::wiki_access_on(&mut tx, &user.id, wiki, false).await?;
-    let rows = sqlx::query("SELECT * FROM wiki_events WHERE wiki_id=? ORDER BY sequence")
+    let rows = sqlx::query("SELECT * FROM wiki_events WHERE wiki_id=$1 ORDER BY sequence")
         .bind(wiki)
         .fetch_all(&mut *tx)
         .await?;
@@ -1451,7 +1475,7 @@ fn valid_company_id(value: &str) -> bool {
 }
 
 pub async fn designate_company_permission_manager(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user_id: &str,
     designation_ref: &str,
 ) -> Result<(), ApiError> {
@@ -1465,7 +1489,7 @@ pub async fn designate_company_permission_manager(
         let designation_ref = designation_ref.clone();
         Box::pin(async move {
             let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND active = 1)",
+                "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND active = true)",
             )
             .bind(&user_id)
             .fetch_one(&mut *conn)
@@ -1475,11 +1499,11 @@ pub async fn designate_company_permission_manager(
             }
             sqlx::query(
                 "INSERT INTO company_permission_managers(user_id, designated_at, designation_ref, active)
-                 VALUES(?, ?, ?, 1)
+                 VALUES($1, $2, $3, true)
                  ON CONFLICT(user_id) DO UPDATE SET
                    designated_at = excluded.designated_at,
                    designation_ref = excluded.designation_ref,
-                   active = 1",
+                   active = true",
             )
             .bind(&user_id)
             .bind(db::now())
@@ -1493,7 +1517,7 @@ pub async fn designate_company_permission_manager(
 }
 
 pub async fn create_company_compartment(
-    pool: &SqlitePool,
+    pool: &PgPool,
     actor: &User,
     input: CompanyCompartmentInput,
 ) -> Result<CompanyCompartment, ApiError> {
@@ -1507,7 +1531,7 @@ pub async fn create_company_compartment(
         Box::pin(async move {
             access::require_company_permission_manager(conn, &actor.id).await?;
             let wiki_exists: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM wikis WHERE id = ?)")
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM wikis WHERE id = $1)")
                     .bind(&input.wiki_id)
                     .fetch_one(&mut *conn)
                     .await?;
@@ -1515,7 +1539,7 @@ pub async fn create_company_compartment(
                 return Err(ApiError(ErrorCode::NotFound));
             }
             let duplicate: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM company_compartments WHERE wiki_id = ? AND company_id = ?)",
+                "SELECT EXISTS(SELECT 1 FROM company_compartments WHERE wiki_id = $1 AND company_id = $2)",
             )
             .bind(&input.wiki_id)
             .bind(&input.company_id)
@@ -1533,7 +1557,7 @@ pub async fn create_company_compartment(
             };
             sqlx::query(
                 "INSERT INTO company_compartments(id, wiki_id, company_id, display_name, created_at)
-                 VALUES(?, ?, ?, ?, ?)",
+                 VALUES($1, $2, $3, $4, $5)",
             )
             .bind(&compartment.id)
             .bind(&compartment.wiki_id)
@@ -1549,7 +1573,7 @@ pub async fn create_company_compartment(
 }
 
 pub async fn grant_company_permission(
-    pool: &SqlitePool,
+    pool: &PgPool,
     actor: &User,
     input: CompanyPermissionInput,
     now: i64,
@@ -1575,7 +1599,7 @@ pub async fn grant_company_permission(
         Box::pin(async move {
             access::require_company_permission_manager(conn, &actor.id).await?;
             let comp_exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM company_compartments WHERE wiki_id = ? AND company_id = ?)",
+                "SELECT EXISTS(SELECT 1 FROM company_compartments WHERE wiki_id = $1 AND company_id = $2)",
             )
             .bind(&input.wiki_id)
             .bind(&input.company_id)
@@ -1586,7 +1610,7 @@ pub async fn grant_company_permission(
             }
             if let Some(ref project_id) = input.project_id {
                 let project_exists: bool =
-                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
+                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1)")
                         .bind(project_id)
                         .fetch_one(&mut *conn)
                         .await?;
@@ -1611,7 +1635,7 @@ pub async fn grant_company_permission(
             sqlx::query(
                 "INSERT INTO company_permissions
                  (id, subject_kind, subject_id, wiki_id, company_id, project_id, action, purpose, granted_by, granted_at, expires_at, revoked_at)
-                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                 VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL)",
             )
             .bind(&permission.id)
             .bind(enum_value(&permission.subject_kind))
@@ -1633,7 +1657,7 @@ pub async fn grant_company_permission(
 }
 
 pub async fn revoke_company_permission(
-    pool: &SqlitePool,
+    pool: &PgPool,
     actor: &User,
     permission_id: &str,
     now: i64,
@@ -1649,8 +1673,8 @@ pub async fn revoke_company_permission(
         Box::pin(async move {
             access::require_company_permission_manager(conn, &actor.id).await?;
             let result = sqlx::query(
-                "UPDATE company_permissions SET revoked_at = ?
-                 WHERE id = ? AND revoked_at IS NULL AND ? >= granted_at",
+                "UPDATE company_permissions SET revoked_at = $1
+                 WHERE id = $2 AND revoked_at IS NULL AND $3 >= granted_at",
             )
             .bind(now)
             .bind(&permission_id)
@@ -1667,7 +1691,7 @@ pub async fn revoke_company_permission(
 }
 
 pub async fn register_company_fragment(
-    pool: &SqlitePool,
+    pool: &PgPool,
     subject_kind: SubjectKind,
     subject_id: &str,
     input: CompanyFragmentInput,
@@ -1697,7 +1721,7 @@ pub async fn register_company_fragment(
                 "SELECT EXISTS(
                     SELECT 1 FROM records r
                     JOIN revisions v ON v.record_id = r.id
-                    WHERE r.id = ?1 AND r.wiki_id = ?2 AND v.id = ?3
+                    WHERE r.id = $1 AND r.wiki_id = $2 AND v.id = $3
                 )",
             )
             .bind(&input.record_id)
@@ -1728,7 +1752,7 @@ pub async fn register_company_fragment(
             sqlx::query(
                 "INSERT INTO company_fragments
                  (id, wiki_id, company_id, project_id, record_id, revision_id, projected_text, projection_hash, classification, created_by, created_at)
-                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(&fragment.id)
             .bind(&fragment.wiki_id)
@@ -1750,7 +1774,7 @@ pub async fn register_company_fragment(
 }
 
 pub async fn query_company_records(
-    pool: &SqlitePool,
+    pool: &PgPool,
     subject_kind: SubjectKind,
     subject_id: &str,
     query: CompanyQuery,
@@ -1774,10 +1798,10 @@ pub async fn query_company_records(
     .await?;
     let rows = sqlx::query(
         "SELECT f.* FROM company_fragments f
-         WHERE f.wiki_id = ?1
-           AND f.company_id = ?2
-           AND (?3 IS NULL OR f.project_id = ?3)
-           AND (?4 IS NULL OR instr(lower(f.projected_text), lower(?4)) > 0)
+         WHERE f.wiki_id = $1
+           AND f.company_id = $2
+           AND ($3::text IS NULL OR f.project_id = $3)
+           AND ($4::text IS NULL OR strpos(lower(f.projected_text), lower($4)) > 0)
          ORDER BY f.id",
     )
     .bind(&query.wiki_id)
@@ -1808,7 +1832,7 @@ pub async fn query_company_records(
     Ok(Items { items })
 }
 
-fn parse_private_experience(row: &sqlx::sqlite::SqliteRow) -> Result<PrivateExperience, ApiError> {
+fn parse_private_experience(row: &sqlx::postgres::PgRow) -> Result<PrivateExperience, ApiError> {
     let epistemic_str: String = row.try_get("epistemic_kind")?;
     let epistemic_kind = match epistemic_str.as_str() {
         "verified_fact" => EpistemicKind::VerifiedFact,
@@ -1849,14 +1873,14 @@ fn parse_private_experience(row: &sqlx::sqlite::SqliteRow) -> Result<PrivateExpe
 
 #[cfg(feature = "spec001-exchange-contract")]
 async fn verify_private_agent(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::PgConnection,
     agent: &crate::integrations::VerifiedAgent,
 ) -> Result<(), ApiError> {
     let valid_binding: bool = sqlx::query_scalar(
         "SELECT EXISTS(
             SELECT 1 FROM wikis w
             JOIN agents a ON a.id = w.agent_id
-            WHERE w.id = ?1 AND w.agent_id = ?2 AND a.active = 1
+            WHERE w.id = $1 AND w.agent_id = $2 AND a.active = true
         )",
     )
     .bind(&agent.wiki)
@@ -1867,7 +1891,7 @@ async fn verify_private_agent(
         return Err(ApiError(ErrorCode::Forbidden));
     }
     let active_contributor: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND active = 1)")
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND active = true)")
             .bind(&agent.contributor)
             .fetch_one(&mut *conn)
             .await?;
@@ -1879,7 +1903,7 @@ async fn verify_private_agent(
 
 #[cfg(feature = "spec001-exchange-contract")]
 pub async fn record_private_experience(
-    pool: &SqlitePool,
+    pool: &PgPool,
     agent: Option<&crate::integrations::VerifiedAgent>,
     input: PrivateExperienceInput,
     now: i64,
@@ -1914,7 +1938,7 @@ pub async fn record_private_experience(
             verify_private_agent(conn, &binding).await?;
             if let Some(ref project_id) = input.project_id {
                 let exists: bool =
-                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?)")
+                    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1)")
                         .bind(project_id)
                         .fetch_one(&mut *conn)
                         .await?;
@@ -1955,7 +1979,7 @@ pub async fn record_private_experience(
                 "INSERT INTO private_experiences
                  (id, owner_agent_id, company_id, project_id, title, body_markdown, epistemic_kind,
                   origin_kind, origin_ref, author_id, created_at, state, review_status)
-                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'unreviewed')",
+                 VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', 'unreviewed')",
             )
             .bind(&exp.id)
             .bind(&exp.owner_agent_id)
@@ -1978,7 +2002,7 @@ pub async fn record_private_experience(
 
 #[cfg(feature = "spec001-exchange-contract")]
 pub async fn query_private_experiences(
-    pool: &SqlitePool,
+    pool: &PgPool,
     agent: Option<&crate::integrations::VerifiedAgent>,
     query: PrivateExperienceQuery,
     now: i64,
@@ -2011,13 +2035,13 @@ pub async fn query_private_experiences(
     let include_unscoped = if query.include_unscoped { 1_i64 } else { 0_i64 };
     let rows = sqlx::query(
         "SELECT * FROM private_experiences
-         WHERE owner_agent_id = ?1
+         WHERE owner_agent_id = $1
            AND state = 'active'
            AND (
-               (?2 IS NOT NULL AND company_id = ?2 AND (?3 IS NULL OR project_id IS NULL OR project_id = ?3))
-               OR (?4 = 1 AND company_id IS NULL)
+               ($2::text IS NOT NULL AND company_id = $2 AND ($3::text IS NULL OR project_id IS NULL OR project_id = $3))
+               OR ($4 = 1 AND company_id IS NULL)
            )
-           AND (?5 IS NULL OR instr(lower(title), lower(?5)) > 0 OR instr(lower(body_markdown), lower(?5)) > 0)
+           AND ($5::text IS NULL OR strpos(lower(title), lower($5)) > 0 OR strpos(lower(body_markdown), lower($5)) > 0)
          ORDER BY created_at, id",
     )
     .bind(&agent.agent_id)
@@ -2037,7 +2061,7 @@ pub async fn query_private_experiences(
 
 #[cfg(feature = "spec001-exchange-contract")]
 pub async fn review_private_experience(
-    pool: &SqlitePool,
+    pool: &PgPool,
     agent: Option<&crate::integrations::VerifiedAgent>,
     experience_id: &str,
     review_status: PrivateReviewStatus,
@@ -2063,9 +2087,9 @@ pub async fn review_private_experience(
             let next_state = state.map(|s| enum_value(&s));
             let updated = sqlx::query(
                 "UPDATE private_experiences
-                 SET review_status = ?1,
-                     state = COALESCE(?2, state)
-                 WHERE id = ?3 AND owner_agent_id = ?4",
+                 SET review_status = $1,
+                     state = COALESCE($2, state)
+                 WHERE id = $3 AND owner_agent_id = $4",
             )
             .bind(enum_value(&review_status))
             .bind(next_state)
@@ -2077,7 +2101,7 @@ pub async fn review_private_experience(
                 return Err(ApiError(ErrorCode::NotFound));
             }
             let row = sqlx::query(
-                "SELECT * FROM private_experiences WHERE id = ?1 AND owner_agent_id = ?2",
+                "SELECT * FROM private_experiences WHERE id = $1 AND owner_agent_id = $2",
             )
             .bind(&experience_id)
             .bind(&owner_agent_id)
@@ -2090,7 +2114,7 @@ pub async fn review_private_experience(
 }
 
 pub async fn designate_global_publication_approver(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user_id: &str,
     designation_ref: &str,
 ) -> Result<(), ApiError> {
@@ -2104,7 +2128,7 @@ pub async fn designate_global_publication_approver(
         let designation_ref = designation_ref.clone();
         Box::pin(async move {
             let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND active = 1)",
+                "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND active = true)",
             )
             .bind(&user_id)
             .fetch_one(&mut *conn)
@@ -2114,11 +2138,11 @@ pub async fn designate_global_publication_approver(
             }
             sqlx::query(
                 "INSERT INTO global_publication_approvers(user_id, designated_at, designation_ref, active)
-                 VALUES(?, ?, ?, 1)
+                 VALUES($1, $2, $3, true)
                  ON CONFLICT(user_id) DO UPDATE SET
                    designated_at = excluded.designated_at,
                    designation_ref = excluded.designation_ref,
-                   active = 1",
+                   active = true",
             )
             .bind(&user_id)
             .bind(db::now())
@@ -2140,7 +2164,7 @@ fn parse_epistemic(value: &str) -> Result<EpistemicKind, ApiError> {
     }
 }
 
-fn parse_candidate_row(row: &sqlx::sqlite::SqliteRow) -> Result<GlobalPatternCandidate, ApiError> {
+fn parse_candidate_row(row: &sqlx::postgres::PgRow) -> Result<GlobalPatternCandidate, ApiError> {
     let status_str: String = row.try_get("status")?;
     let status = match status_str.as_str() {
         "pending_approval" => GlobalCandidateStatus::PendingApproval,
@@ -2149,7 +2173,7 @@ fn parse_candidate_row(row: &sqlx::sqlite::SqliteRow) -> Result<GlobalPatternCan
         "revoked" => GlobalCandidateStatus::Revoked,
         _ => return Err(ApiError(ErrorCode::InternalError)),
     };
-    let flag: i64 = row.try_get("contains_private_or_company_info")?;
+    let flag: bool = row.try_get("contains_private_or_company_info")?;
     let epistemic_str: String = row.try_get("epistemic_kind")?;
     Ok(GlobalPatternCandidate {
         id: row.try_get("id")?,
@@ -2158,14 +2182,14 @@ fn parse_candidate_row(row: &sqlx::sqlite::SqliteRow) -> Result<GlobalPatternCan
         epistemic_kind: parse_epistemic(&epistemic_str)?,
         submitted_by: row.try_get("submitted_by")?,
         submitted_at: row.try_get("submitted_at")?,
-        contains_private_or_company_info: flag != 0,
+        contains_private_or_company_info: flag,
         status,
         sanitization_note: row.try_get("sanitization_note")?,
     })
 }
 
 pub async fn submit_global_pattern_candidate(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     input: GlobalPatternCandidateInput,
 ) -> Result<GlobalPatternCandidate, ApiError> {
@@ -2195,7 +2219,7 @@ pub async fn submit_global_pattern_candidate(
                 "INSERT INTO global_pattern_candidates
                  (id, title, generalized_body, epistemic_kind, submitted_by, submitted_at,
                   contains_private_or_company_info, status, sanitization_note, published_pattern_id)
-                 VALUES(?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, NULL)",
+                 VALUES($1, $2, $3, $4, $5, $6, $7, 'pending_approval', $8, NULL)",
             )
             .bind(&candidate.id)
             .bind(&candidate.title)
@@ -2203,11 +2227,7 @@ pub async fn submit_global_pattern_candidate(
             .bind(enum_value(&candidate.epistemic_kind))
             .bind(&candidate.submitted_by)
             .bind(&candidate.submitted_at)
-            .bind(if candidate.contains_private_or_company_info {
-                1_i64
-            } else {
-                0_i64
-            })
+            .bind(candidate.contains_private_or_company_info)
             .bind(&candidate.sanitization_note)
             .execute(&mut *conn)
             .await?;
@@ -2218,7 +2238,7 @@ pub async fn submit_global_pattern_candidate(
 }
 
 pub async fn list_global_pattern_candidates(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     query: GlobalCandidateQuery,
 ) -> Result<Items<GlobalPatternCandidate>, ApiError> {
@@ -2227,7 +2247,7 @@ pub async fn list_global_pattern_candidates(
     let status_filter = query.status.map(|s| enum_value(&s));
     let rows = sqlx::query(
         "SELECT * FROM global_pattern_candidates
-         WHERE (?1 IS NULL OR status = ?1)
+         WHERE ($1::text IS NULL OR status = $1)
          ORDER BY submitted_at, id",
     )
     .bind(status_filter)
@@ -2242,7 +2262,7 @@ pub async fn list_global_pattern_candidates(
 }
 
 pub async fn decide_global_pattern_candidate(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     candidate_id: &str,
     input: GlobalPublicationDecisionInput,
@@ -2258,7 +2278,7 @@ pub async fn decide_global_pattern_candidate(
         let input = input.clone();
         Box::pin(async move {
             access::require_global_publication_approver(conn, &user.id).await?;
-            let row = sqlx::query("SELECT * FROM global_pattern_candidates WHERE id = ?")
+            let row = sqlx::query("SELECT * FROM global_pattern_candidates WHERE id = $1")
                 .bind(&candidate_id)
                 .fetch_optional(&mut *conn)
                 .await?
@@ -2281,7 +2301,7 @@ pub async fn decide_global_pattern_candidate(
                     sqlx::query(
                         "INSERT INTO global_patterns
                          (id, title, body_markdown, epistemic_kind, published_at, approved_by, status, version)
-                         VALUES(?, ?, ?, ?, ?, ?, 'approved', 1)",
+                         VALUES($1, $2, $3, $4, $5, $6, 'approved', 1)",
                     )
                     .bind(&new_pattern_id)
                     .bind(&candidate.title)
@@ -2293,8 +2313,8 @@ pub async fn decide_global_pattern_candidate(
                     .await?;
                     sqlx::query(
                         "UPDATE global_pattern_candidates
-                         SET status = 'approved', published_pattern_id = ?
-                         WHERE id = ?",
+                         SET status = 'approved', published_pattern_id = $1
+                         WHERE id = $2",
                     )
                     .bind(&new_pattern_id)
                     .bind(&candidate_id)
@@ -2307,7 +2327,7 @@ pub async fn decide_global_pattern_candidate(
                         return Err(ApiError(ErrorCode::ConflictChanged));
                     }
                     sqlx::query(
-                        "UPDATE global_pattern_candidates SET status = 'rejected' WHERE id = ?",
+                        "UPDATE global_pattern_candidates SET status = 'rejected' WHERE id = $1",
                     )
                     .bind(&candidate_id)
                     .execute(&mut *conn)
@@ -2319,13 +2339,13 @@ pub async fn decide_global_pattern_candidate(
                         return Err(ApiError(ErrorCode::ConflictChanged));
                     }
                     if let Some(ref pid) = existing_pattern_id {
-                        sqlx::query("UPDATE global_patterns SET status = 'revoked' WHERE id = ?")
+                        sqlx::query("UPDATE global_patterns SET status = 'revoked' WHERE id = $1")
                             .bind(pid)
                             .execute(&mut *conn)
                             .await?;
                     }
                     sqlx::query(
-                        "UPDATE global_pattern_candidates SET status = 'revoked' WHERE id = ?",
+                        "UPDATE global_pattern_candidates SET status = 'revoked' WHERE id = $1",
                     )
                     .bind(&candidate_id)
                     .execute(&mut *conn)
@@ -2338,7 +2358,7 @@ pub async fn decide_global_pattern_candidate(
             sqlx::query(
                 "INSERT INTO global_publication_decisions
                  (id, candidate_id, approver_id, decision, reason, decided_at)
-                 VALUES(?, ?, ?, ?, ?, ?)",
+                 VALUES($1, $2, $3, $4, $5, $6)",
             )
             .bind(&decision_id)
             .bind(&candidate_id)
@@ -2362,7 +2382,7 @@ pub async fn decide_global_pattern_candidate(
 }
 
 pub async fn query_global_patterns(
-    pool: &SqlitePool,
+    pool: &PgPool,
     query: GlobalPatternQuery,
 ) -> Result<Items<GlobalPattern>, ApiError> {
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
@@ -2371,13 +2391,13 @@ pub async fn query_global_patterns(
         "SELECT id, title, body_markdown, epistemic_kind, published_at, version, status
          FROM global_patterns
          WHERE status = 'approved'
-           AND (?1 IS NULL OR instr(lower(title), lower(?1)) > 0 OR instr(lower(body_markdown), lower(?1)) > 0)
+           AND ($1::text IS NULL OR strpos(lower(title), lower($1)) > 0 OR strpos(lower(body_markdown), lower($1)) > 0)
          ORDER BY published_at, id
-         LIMIT ?2 OFFSET ?3",
+         LIMIT $2 OFFSET $3",
     )
     .bind(query.q.as_deref())
-    .bind(limit)
-    .bind(offset)
+    .bind(i64::from(limit))
+    .bind(i64::from(offset))
     .fetch_all(pool)
     .await?;
     let items = rows
@@ -2390,7 +2410,7 @@ pub async fn query_global_patterns(
                 body_markdown: row.try_get("body_markdown")?,
                 epistemic_kind: parse_epistemic(&epistemic_str)?,
                 published_at: row.try_get("published_at")?,
-                version: row.try_get("version")?,
+                version: i64::from(row.try_get::<i32, _>("version")?),
                 status: GlobalPatternStatus::Approved,
             })
         })
@@ -2398,7 +2418,7 @@ pub async fn query_global_patterns(
     Ok(Items { items })
 }
 
-fn parse_layer_rule_row(row: &SqliteRow) -> Result<LayerGovernanceRule, ApiError> {
+fn parse_layer_rule_row(row: &PgRow) -> Result<LayerGovernanceRule, ApiError> {
     let key_str: String = row.try_get("layer_key")?;
     let layer_key = LayerKey::from_str(&key_str).ok_or(ApiError(ErrorCode::InternalError))?;
     Ok(LayerGovernanceRule {
@@ -2412,7 +2432,7 @@ fn parse_layer_rule_row(row: &SqliteRow) -> Result<LayerGovernanceRule, ApiError
 }
 
 async fn layer_rules_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
 ) -> Result<Vec<LayerGovernanceRule>, ApiError> {
     let rows = sqlx::query(
         "SELECT layer_key, title, criteria_summary, examples_text, updated_by, updated_at
@@ -2429,7 +2449,7 @@ async fn layer_rules_on(
 }
 
 pub async fn memory_map(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     include_inactive: bool,
 ) -> Result<MemoryMapSnapshot, ApiError> {
@@ -2473,7 +2493,7 @@ pub async fn memory_map(
                     Box::pin(async move {
                         sqlx::query(
                             "UPDATE nexus_detection_config
-                             SET last_status = 'error', last_error_code = ?1, updated_at = ?2
+                             SET last_status = 'error', last_error_code = $1, updated_at = $2
                              WHERE id = 1",
                         )
                         .bind(&err_code)
@@ -2496,10 +2516,10 @@ pub async fn memory_map(
             .await?;
 
     let mut has_inactive_agents = false;
-    let column_rows: Vec<(String, String, String, Option<i64>, String, String, bool)> =
+    let column_rows: Vec<(String, String, String, Option<i32>, String, String, bool)> =
         if nexus_configured {
             let user_active: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND active = 1)")
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND active = true)")
                     .bind(&user.id)
                     .fetch_one(&mut *tx)
                     .await?;
@@ -2513,7 +2533,7 @@ pub async fn memory_map(
                          WHERE (g.source_origin = 'sipi_nexus' AND g.nexus_status IN ('revoked', 'absent'))
                             OR (g.source_origin = 'local_seed' AND EXISTS(
                                 SELECT 1 FROM wiki_assignments a
-                                WHERE a.user_id = ?1 AND a.wiki_id = w.id
+                                WHERE a.user_id = $1 AND a.wiki_id = w.id
                             ))
                      )",
                 )
@@ -2521,7 +2541,7 @@ pub async fn memory_map(
                 .fetch_one(&mut *tx)
                 .await?;
 
-                let raw_rows: Vec<(String, String, String, Option<i64>, String, String, String)> =
+                let raw_rows: Vec<(String, String, String, Option<i32>, String, String, String)> =
                     if include_inactive {
                         sqlx::query_as(
                             "SELECT w.id, w.agent_id, g.name, g.port, g.connection_type, g.nexus_status, g.source_origin
@@ -2530,7 +2550,7 @@ pub async fn memory_map(
                              WHERE g.source_origin = 'sipi_nexus'
                                 OR (g.source_origin = 'local_seed' AND EXISTS(
                                     SELECT 1 FROM wiki_assignments a
-                                    WHERE a.user_id = ?1 AND a.wiki_id = w.id
+                                    WHERE a.user_id = $1 AND a.wiki_id = w.id
                                 ))
                              ORDER BY
                                CASE
@@ -2587,14 +2607,14 @@ pub async fn memory_map(
                     .collect()
             }
         } else {
-            let legacy_rows: Vec<(String, String, String, Option<i64>, String, String)> =
+            let legacy_rows: Vec<(String, String, String, Option<i32>, String, String)> =
                 sqlx::query_as(
                     "SELECT w.id, w.agent_id, g.name, g.port, g.connection_type, g.nexus_status
                      FROM wikis w
                      JOIN wiki_assignments a ON a.wiki_id = w.id
                      JOIN users u ON u.id = a.user_id
                      JOIN agents g ON g.id = w.agent_id
-                     WHERE a.user_id = ?1 AND u.active = 1 AND g.active = 1
+                     WHERE a.user_id = $1 AND u.active = true AND g.active = true
                      ORDER BY w.agent_id, w.id",
                 )
                 .bind(&user.id)
@@ -2615,24 +2635,24 @@ pub async fn memory_map(
                     EXISTS(
                         SELECT 1 FROM company_permissions pw
                         WHERE pw.subject_kind = 'user'
-                          AND pw.subject_id = ?1
+                          AND pw.subject_id = $1
                           AND pw.wiki_id = c.wiki_id
                           AND pw.company_id = c.company_id
                           AND pw.action = 'write'
                           AND pw.revoked_at IS NULL
-                          AND (pw.expires_at IS NULL OR pw.expires_at > ?2)
+                          AND (pw.expires_at IS NULL OR pw.expires_at > $2)
                     ) AS can_write
              FROM company_compartments c
-             WHERE c.wiki_id = ?3
+             WHERE c.wiki_id = $3
                AND EXISTS(
                    SELECT 1 FROM company_permissions pr
                    WHERE pr.subject_kind = 'user'
-                     AND pr.subject_id = ?1
+                     AND pr.subject_id = $1
                      AND pr.wiki_id = c.wiki_id
                      AND pr.company_id = c.company_id
                      AND pr.action = 'read'
                      AND pr.revoked_at IS NULL
-                     AND (pr.expires_at IS NULL OR pr.expires_at > ?2)
+                     AND (pr.expires_at IS NULL OR pr.expires_at > $2)
                )
              ORDER BY c.display_name, c.company_id",
         )
@@ -2672,7 +2692,7 @@ pub async fn memory_map(
         "SELECT EXISTS(
             SELECT 1 FROM global_publication_approvers a
             JOIN users u ON u.id = a.user_id
-            WHERE a.user_id = ?1 AND a.active = 1 AND u.active = 1
+            WHERE a.user_id = $1 AND a.active = true AND u.active = true
         )",
     )
     .bind(&user.id)
@@ -2697,7 +2717,7 @@ pub async fn memory_map(
 }
 
 pub async fn list_company_records(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki_id: &str,
     company_id: &str,
@@ -2729,29 +2749,29 @@ pub async fn list_company_records(
 
     let rows = sqlx::query(
         "SELECT r.* FROM records r
-         WHERE r.wiki_id = ?1
+         WHERE r.wiki_id = $1
            AND (
-             r.company_id = ?2
+             r.company_id = $2
              OR EXISTS(
                SELECT 1 FROM company_fragments f
-               WHERE f.wiki_id = ?1 AND f.company_id = ?2 AND f.record_id = r.id
+               WHERE f.wiki_id = $1 AND f.company_id = $2 AND f.record_id = r.id
              )
            )
-           AND (?3 IS NULL OR r.project_id = ?3)
-           AND (?4 IS NULL OR instr(lower(r.title), lower(?4)) > 0 OR EXISTS(
+           AND ($3::text IS NULL OR r.project_id = $3)
+           AND ($4::text IS NULL OR strpos(lower(r.title), lower($4)) > 0 OR EXISTS(
                SELECT 1 FROM revisions v
                WHERE v.record_id = r.id AND v.id = r.head_revision_id
-                 AND instr(lower(v.body_markdown), lower(?4)) > 0
+                 AND strpos(lower(v.body_markdown), lower($4)) > 0
            ))
-         ORDER BY r.id
-         LIMIT ?5 OFFSET ?6",
+         ORDER BY r.id COLLATE \"C\"
+         LIMIT $5 OFFSET $6",
     )
     .bind(wiki_id)
     .bind(company_id)
     .bind(query.project_id.as_deref())
     .bind(query.q.as_deref())
-    .bind(limit)
-    .bind(offset)
+    .bind(i64::from(limit))
+    .bind(i64::from(offset))
     .fetch_all(&mut *tx)
     .await?;
 
@@ -2761,7 +2781,7 @@ pub async fn list_company_records(
 }
 
 pub async fn create_company_record(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki_id: &str,
     company_id: &str,
@@ -2793,7 +2813,7 @@ pub async fn create_company_record(
             )
             .await?;
             let compartment_exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM company_compartments WHERE wiki_id = ? AND company_id = ?)",
+                "SELECT EXISTS(SELECT 1 FROM company_compartments WHERE wiki_id = $1 AND company_id = $2)",
             )
             .bind(&wiki)
             .bind(&company)
@@ -2810,7 +2830,7 @@ pub async fn create_company_record(
                 "SELECT s.payload_hash, s.record_id, r.company_id
                  FROM record_submissions s
                  JOIN records r ON r.id = s.record_id
-                 WHERE s.author_id = ? AND s.submission_id = ?",
+                 WHERE s.author_id = $1 AND s.submission_id = $2",
             )
             .bind(&contributor)
             .bind(&input.submission_id)
@@ -2840,7 +2860,7 @@ pub async fn create_company_record(
             };
             sqlx::query(
                 "INSERT INTO records(id, wiki_id, company_id, kind, title, project_id, client_id, head_revision_id, generation, state)
-                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, 'active')",
+                 VALUES($1, $2, $3, $4, $5, $6, $7, $8, 1, 'active')",
             )
             .bind(&record)
             .bind(&wiki)
@@ -2853,9 +2873,10 @@ pub async fn create_company_record(
             .execute(&mut *conn)
             .await?;
             add_revision(conn, &revision, &input.source_ids).await?;
+    crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
             sqlx::query(
                 "INSERT INTO record_submissions(author_id, submission_id, payload_hash, record_id)
-                 VALUES(?, ?, ?, ?)",
+                 VALUES($1, $2, $3, $4)",
             )
             .bind(&contributor)
             .bind(&input.submission_id)
@@ -2871,7 +2892,7 @@ pub async fn create_company_record(
 }
 
 pub async fn list_ui_private_experiences(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki_id: &str,
     query: UiPrivateExperienceQuery,
@@ -2880,7 +2901,7 @@ pub async fn list_ui_private_experiences(
     let mut tx = pool.begin().await?;
     access::wiki_access_on(&mut tx, &user.id, wiki_id, false).await?;
     let owner_agent_id: String =
-        sqlx::query_scalar("SELECT w.agent_id FROM wikis w WHERE w.id = ?")
+        sqlx::query_scalar("SELECT w.agent_id FROM wikis w WHERE w.id = $1")
             .bind(wiki_id)
             .fetch_optional(&mut *tx)
             .await?
@@ -2888,23 +2909,23 @@ pub async fn list_ui_private_experiences(
 
     let rows = sqlx::query(
         "SELECT e.* FROM private_experiences e
-         WHERE e.owner_agent_id = ?1
+         WHERE e.owner_agent_id = $1
            AND e.state = 'active'
            AND (
              e.company_id IS NULL
              OR EXISTS(
                SELECT 1 FROM company_permissions p
                WHERE p.subject_kind = 'user'
-                 AND p.subject_id = ?2
-                 AND p.wiki_id = ?3
+                 AND p.subject_id = $2
+                 AND p.wiki_id = $3
                  AND p.company_id = e.company_id
                  AND p.action = 'read'
                  AND p.revoked_at IS NULL
-                 AND (p.expires_at IS NULL OR p.expires_at > ?4)
+                 AND (p.expires_at IS NULL OR p.expires_at > $4)
                  AND (p.project_id IS NULL OR p.project_id = e.project_id)
              )
            )
-           AND (?5 IS NULL OR instr(lower(e.title), lower(?5)) > 0 OR instr(lower(e.body_markdown), lower(?5)) > 0)
+           AND ($5::text IS NULL OR strpos(lower(e.title), lower($5)) > 0 OR strpos(lower(e.body_markdown), lower($5)) > 0)
          ORDER BY e.created_at DESC, e.id",
     )
     .bind(&owner_agent_id)
@@ -2924,7 +2945,7 @@ pub async fn list_ui_private_experiences(
 }
 
 pub async fn create_ui_private_experience(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     wiki_id: &str,
     input: UiPrivateExperienceInput,
@@ -2941,7 +2962,7 @@ pub async fn create_ui_private_experience(
         Box::pin(async move {
             access::wiki_access_on(conn, &user.id, &wiki, true).await?;
             let owner_agent_id: String = sqlx::query_scalar(
-                "SELECT w.agent_id FROM wikis w JOIN agents g ON g.id = w.agent_id WHERE w.id = ? AND g.active = 1",
+                "SELECT w.agent_id FROM wikis w JOIN agents g ON g.id = w.agent_id WHERE w.id = $1 AND g.active = true",
             )
             .bind(&wiki)
             .fetch_optional(&mut *conn)
@@ -2967,7 +2988,7 @@ pub async fn create_ui_private_experience(
                 "INSERT INTO private_experiences
                  (id, owner_agent_id, company_id, project_id, title, body_markdown, epistemic_kind,
                   origin_kind, origin_ref, author_id, created_at, state, review_status)
-                 VALUES(?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 'active', 'unreviewed')",
+                 VALUES($1, $2, NULL, NULL, $3, $4, $5, $6, $7, $8, $9, 'active', 'unreviewed')",
             )
             .bind(&entry.id)
             .bind(&entry.owner_agent_id)
@@ -2986,7 +3007,7 @@ pub async fn create_ui_private_experience(
     .await
 }
 
-pub async fn list_layer_rules(pool: &SqlitePool) -> Result<Items<LayerGovernanceRule>, ApiError> {
+pub async fn list_layer_rules(pool: &PgPool) -> Result<Items<LayerGovernanceRule>, ApiError> {
     let mut tx = pool.begin().await?;
     let items = layer_rules_on(&mut tx).await?;
     tx.commit().await?;
@@ -2994,7 +3015,7 @@ pub async fn list_layer_rules(pool: &SqlitePool) -> Result<Items<LayerGovernance
 }
 
 pub async fn update_layer_rule(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     layer_key: &str,
     input: LayerRuleInput,
@@ -3017,8 +3038,8 @@ pub async fn update_layer_rule(
             let now = db::now();
             let updated = sqlx::query(
                 "UPDATE layer_governance_rules
-                 SET criteria_summary = ?1, examples_text = ?2, updated_by = ?3, updated_at = ?4
-                 WHERE layer_key = ?5",
+                 SET criteria_summary = $1, examples_text = $2, updated_by = $3, updated_at = $4
+                 WHERE layer_key = $5",
             )
             .bind(&criteria)
             .bind(&examples)
@@ -3033,7 +3054,7 @@ pub async fn update_layer_rule(
             let row = sqlx::query(
                 "SELECT layer_key, title, criteria_summary, examples_text, updated_by, updated_at
                  FROM layer_governance_rules
-                 WHERE layer_key = ?",
+                 WHERE layer_key = $1",
             )
             .bind(parsed_key.as_str())
             .fetch_one(&mut *conn)
@@ -3079,7 +3100,7 @@ fn parse_nexus_status(value: &str) -> NexusAgentStatus {
 }
 
 async fn apply_nexus_registry_sync_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     root_text: &str,
     data_dir_text: Option<&str>,
     read: &crate::nexus_registry::NexusRegistryRead,
@@ -3093,10 +3114,10 @@ async fn apply_nexus_registry_sync_on(
         String,
         String,
         Option<String>,
-        Option<i64>,
+        Option<i32>,
         String,
         String,
-        i64,
+        bool,
     )> = sqlx::query_as(
         "SELECT id, name, connection_type, ready_url, port, nexus_status, source_origin, active
          FROM agents",
@@ -3110,10 +3131,10 @@ async fn apply_nexus_registry_sync_on(
             String,
             String,
             Option<String>,
-            Option<i64>,
+            Option<i32>,
             String,
             String,
-            i64,
+            bool,
         ),
     > = existing_rows
         .into_iter()
@@ -3125,23 +3146,19 @@ async fn apply_nexus_registry_sync_on(
         .collect();
 
     let mut seen_ids = HashSet::with_capacity(read.agents.len());
-    let mut added: i64 = 0;
-    let mut updated: i64 = 0;
-    let mut revoked_or_absent: i64 = 0;
+    let mut added: i32 = 0;
+    let mut updated: i32 = 0;
+    let mut revoked_or_absent: i32 = 0;
 
     for agent in &read.agents {
         seen_ids.insert(agent.agent_id.clone());
-        let active: i64 = if matches!(
+        let active: bool = !matches!(
             agent.nexus_status,
             NexusAgentStatus::Revoked | NexusAgentStatus::Absent
-        ) {
-            0
-        } else {
-            1
-        };
+        );
         let conn_str = connection_type_str(agent.connection_type);
         let status_str = nexus_status_str(agent.nexus_status);
-        let port_i64 = agent.port.map(i64::from);
+        let port_i32 = agent.port.map(i32::from);
 
         if let Some((
             prev_name,
@@ -3156,7 +3173,7 @@ async fn apply_nexus_registry_sync_on(
             let changed = prev_name != &agent.name
                 || prev_conn != conn_str
                 || prev_ready_url != &agent.ready_url
-                || prev_port != &port_i64
+                || prev_port != &port_i32
                 || prev_status != status_str
                 || prev_origin != "sipi_nexus"
                 || *prev_active != active;
@@ -3165,18 +3182,18 @@ async fn apply_nexus_registry_sync_on(
             }
             sqlx::query(
                 "UPDATE agents
-                 SET name = ?1,
-                     port = ?2,
-                     active = ?3,
-                     connection_type = ?4,
-                     ready_url = ?5,
-                     nexus_status = ?6,
+                 SET name = $1,
+                     port = $2,
+                     active = $3,
+                     connection_type = $4,
+                     ready_url = $5,
+                     nexus_status = $6,
                      source_origin = 'sipi_nexus',
-                     last_detected_at = ?7
-                 WHERE id = ?8",
+                     last_detected_at = $7
+                 WHERE id = $8",
             )
             .bind(&agent.name)
-            .bind(port_i64)
+            .bind(port_i32)
             .bind(active)
             .bind(conn_str)
             .bind(&agent.ready_url)
@@ -3187,18 +3204,18 @@ async fn apply_nexus_registry_sync_on(
             .await?;
 
             let existing_wiki: Option<String> =
-                sqlx::query_scalar("SELECT id FROM wikis WHERE agent_id = ?")
+                sqlx::query_scalar("SELECT id FROM wikis WHERE agent_id = $1")
                     .bind(&agent.agent_id)
                     .fetch_optional(&mut *conn)
                     .await?;
             if existing_wiki.is_some() {
-                sqlx::query("UPDATE wikis SET name = ?1 WHERE agent_id = ?2")
+                sqlx::query("UPDATE wikis SET name = $1 WHERE agent_id = $2")
                     .bind(&agent.name)
                     .bind(&agent.agent_id)
                     .execute(&mut *conn)
                     .await?;
             } else {
-                sqlx::query("INSERT INTO wikis(id, agent_id, name) VALUES(?1, ?2, ?3)")
+                sqlx::query("INSERT INTO wikis(id, agent_id, name) VALUES($1, $2, $3)")
                     .bind(&agent.agent_id)
                     .bind(&agent.agent_id)
                     .bind(&agent.name)
@@ -3209,11 +3226,11 @@ async fn apply_nexus_registry_sync_on(
             added += 1;
             sqlx::query(
                 "INSERT INTO agents(id, name, port, active, connection_type, ready_url, nexus_status, source_origin, last_detected_at)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, 'sipi_nexus', ?8)",
+                 VALUES($1, $2, $3, $4, $5, $6, $7, 'sipi_nexus', $8)",
             )
             .bind(&agent.agent_id)
             .bind(&agent.name)
-            .bind(port_i64)
+            .bind(port_i32)
             .bind(active)
             .bind(conn_str)
             .bind(&agent.ready_url)
@@ -3221,7 +3238,7 @@ async fn apply_nexus_registry_sync_on(
             .bind(&now)
             .execute(&mut *conn)
             .await?;
-            sqlx::query("INSERT INTO wikis(id, agent_id, name) VALUES(?1, ?2, ?3)")
+            sqlx::query("INSERT INTO wikis(id, agent_id, name) VALUES($1, $2, $3)")
                 .bind(&agent.agent_id)
                 .bind(&agent.agent_id)
                 .bind(&agent.name)
@@ -3240,14 +3257,14 @@ async fn apply_nexus_registry_sync_on(
     for (agent_id, (_name, _conn, _url, _port, prev_status, prev_origin, prev_active)) in &existing
     {
         if prev_origin == "sipi_nexus" && !seen_ids.contains(agent_id) {
-            if prev_status != "absent" || *prev_active != 0 {
+            if prev_status != "absent" || *prev_active {
                 updated += 1;
             }
             revoked_or_absent += 1;
             sqlx::query(
                 "UPDATE agents
-                 SET nexus_status = 'absent', active = 0, last_detected_at = ?1
-                 WHERE id = ?2",
+                 SET nexus_status = 'absent', active = false, last_detected_at = $1
+                 WHERE id = $2",
             )
             .bind(&now)
             .bind(agent_id)
@@ -3256,10 +3273,14 @@ async fn apply_nexus_registry_sync_on(
         }
     }
 
-    let total: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE source_origin = 'sipi_nexus'")
-            .fetch_one(&mut *conn)
-            .await?;
+    let total: i32 = i32::try_from(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM agents WHERE source_origin = 'sipi_nexus'",
+        )
+        .fetch_one(&mut *conn)
+        .await?,
+    )
+    .map_err(|_| ApiError(ErrorCode::InternalError))?;
 
     let resolved_path_str = read.resolved_registry_path.to_string_lossy().into_owned();
     sqlx::query(
@@ -3269,7 +3290,7 @@ async fn apply_nexus_registry_sync_on(
              last_summary_added, last_summary_updated, last_summary_revoked, last_summary_total,
              updated_by, updated_at
          )
-         VALUES(1, ?1, ?2, ?3, ?4, 'ok', NULL, ?5, ?6, ?7, ?8, ?9, ?4)
+         VALUES(1, $1, $2, $3, $4, 'ok', NULL, $5, $6, $7, $8, $9, $4)
          ON CONFLICT(id) DO UPDATE SET
              nexus_root_path = excluded.nexus_root_path,
              nexus_data_dir = excluded.nexus_data_dir,
@@ -3300,7 +3321,7 @@ async fn apply_nexus_registry_sync_on(
 }
 
 async fn load_nexus_detection_state_on(
-    conn: &mut SqliteConnection,
+    conn: &mut PgConnection,
     user: &User,
 ) -> Result<NexusDetectionState, ApiError> {
     let config_row: Option<(
@@ -3309,10 +3330,10 @@ async fn load_nexus_detection_state_on(
         Option<String>,
         String,
         Option<String>,
-        i64,
-        i64,
-        i64,
-        i64,
+        i32,
+        i32,
+        i32,
+        i32,
     )> = sqlx::query_as(
         "SELECT nexus_root_path, nexus_data_dir, last_detected_at, last_status, last_error_code,
                 last_summary_added, last_summary_updated, last_summary_revoked, last_summary_total
@@ -3322,7 +3343,7 @@ async fn load_nexus_detection_state_on(
     .fetch_optional(&mut *conn)
     .await?;
 
-    let agent_rows: Vec<(String, String, String, String, Option<i64>, String, Option<String>)> =
+    let agent_rows: Vec<(String, String, String, String, Option<i32>, String, Option<String>)> =
         sqlx::query_as(
             "SELECT g.id, w.id, g.name, g.connection_type, g.port, g.nexus_status, g.last_detected_at
              FROM agents g
@@ -3378,10 +3399,10 @@ async fn load_nexus_detection_state_on(
                 .as_deref()
                 .map(|code| crate::nexus_registry::spanish_error_for_code(code).to_owned()),
             summary: NexusDetectionSummary {
-                added,
-                updated,
-                revoked_or_absent,
-                total,
+                added: added.into(),
+                updated: updated.into(),
+                revoked_or_absent: revoked_or_absent.into(),
+                total: total.into(),
             },
             agents,
         })
@@ -3405,7 +3426,7 @@ async fn load_nexus_detection_state_on(
 }
 
 pub async fn nexus_detection_state(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
 ) -> Result<NexusDetectionState, ApiError> {
     let mut tx = pool.begin().await?;
@@ -3415,7 +3436,7 @@ pub async fn nexus_detection_state(
 }
 
 pub async fn configure_and_detect_nexus(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
     input: NexusDetectionConfigInput,
 ) -> Result<NexusDetectionState, ApiError> {
@@ -3454,7 +3475,7 @@ pub async fn configure_and_detect_nexus(
 }
 
 pub async fn detect_nexus_agents(
-    pool: &SqlitePool,
+    pool: &PgPool,
     user: &User,
 ) -> Result<NexusDetectionState, ApiError> {
     let saved_config: Option<(String, Option<String>)> = {
@@ -3507,7 +3528,7 @@ pub async fn detect_nexus_agents(
                     access::admin_on(conn, &user_id).await?;
                     sqlx::query(
                         "UPDATE nexus_detection_config
-                         SET last_status = 'error', last_error_code = ?1, updated_by = ?2, updated_at = ?3
+                         SET last_status = 'error', last_error_code = $1, updated_by = $2, updated_at = $3
                          WHERE id = 1",
                     )
                     .bind(&err_code)

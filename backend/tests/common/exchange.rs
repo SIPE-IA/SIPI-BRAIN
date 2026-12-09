@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+#[path = "postgres.rs"]
+pub mod postgres;
+
 use sipibrain::integrations::{
     ExchangeDecision, ExchangeFailure, ExchangeRequest, ExchangeTransport, RetrievedRfd,
 };
@@ -129,16 +132,13 @@ impl ExchangeTransport for Double {
     }
 }
 
-pub async fn database() -> (tempfile::TempDir, sqlx::SqlitePool) {
-    let dir = tempfile::tempdir().unwrap();
-    let pool = sipibrain::db::open(&dir.path().join("exchange.sqlite"))
-        .await
-        .unwrap();
+pub async fn database() -> (postgres::IsolatedTestDb, sqlx::PgPool) {
+    let (db, pool) = postgres::IsolatedTestDb::new_migrated().await;
     sqlx::raw_sql("
         INSERT INTO agents (id, name) VALUES ('insight-agent', 'Insight'), ('estimator', 'Estimator');
         INSERT INTO wikis (id, agent_id, name) VALUES ('insight', 'insight-agent', 'Insight');
         INSERT INTO clients VALUES ('client-alfa', 'Alfa');
         INSERT INTO projects VALUES ('project-alfa', 'Alfa', 'client-alfa');
     ").execute(&pool).await.unwrap();
-    (dir, pool)
+    (db, pool)
 }

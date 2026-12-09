@@ -1,12 +1,15 @@
 #![allow(dead_code)]
 
+pub mod postgres;
+
 use std::path::PathBuf;
 
 use argon2::{Argon2, password_hash::PasswordHasher};
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;
+use postgres::IsolatedTestDb;
 use serde_json::{Value, json};
-use sqlx::{Column, Row, SqlitePool, TypeInfo, ValueRef};
+use sqlx::{Column, PgPool, Row, TypeInfo, ValueRef};
 use tower::ServiceExt;
 
 pub const ORIGIN: &str = "http://127.0.0.1:8080";
@@ -14,7 +17,8 @@ pub const PASSWORD: &str = "Synthetic-test-only-42!";
 
 pub struct TestClient {
     pub root: PathBuf,
-    pub pool: SqlitePool,
+    pub db: IsolatedTestDb,
+    pub pool: PgPool,
     pub router: Router,
     pub cookie: String,
     pub csrf: String,
@@ -31,20 +35,22 @@ impl TestClient {
         let mut client = Self::new().await;
         client.session().await;
         client.seed_accounts().await;
-        sqlx::query("INSERT INTO wiki_assignments(user_id,wiki_id,assigned_by,assigned_at) VALUES('two','insight','admin','2026-11-16T00:00:00Z')").execute(&client.pool).await.unwrap();
+        sqlx::query("INSERT INTO wiki_assignments(user_id,wiki_id,assigned_by,assigned_at) VALUES('two','insight','admin','2026-11-16T00:00:00Z')")
+            .execute(&client.pool)
+            .await
+            .unwrap();
         client.login("one").await;
         client
     }
 
     pub async fn fork(&self, username: &str) -> Self {
-        let pool = sipibrain::db::open(&self.root.join("test.db"))
-            .await
-            .unwrap();
+        let pool = self.db.open_pool().await;
         let router = sipibrain::api::application(pool.clone(), ORIGIN, &self.root)
             .await
             .unwrap();
         let mut client = Self {
             root: self.root.clone(),
+            db: self.db.clone(),
             pool,
             router,
             cookie: String::new(),
@@ -83,26 +89,26 @@ impl TestClient {
 
     pub async fn business_snapshot(&self) -> Value {
         let mut snapshot = serde_json::Map::new();
-        for table in [
-            "agents",
-            "wikis",
-            "wiki_assignments",
-            "clients",
-            "projects",
-            "records",
-            "revisions",
-            "original_sources",
-            "source_references",
-            "record_links",
-            "record_submissions",
-            "wiki_maintenance",
-            "knowledge_reviews",
-            "edit_proposals",
-            "edit_conflicts",
-            "conflict_candidates",
-            "conflict_resolutions",
+        for (table, order_by) in [
+            ("agents", "id COLLATE \"C\""),
+            ("wikis", "id COLLATE \"C\""),
+            ("wiki_assignments", "user_id COLLATE \"C\", wiki_id COLLATE \"C\""),
+            ("clients", "id COLLATE \"C\""),
+            ("projects", "id COLLATE \"C\""),
+            ("records", "id COLLATE \"C\""),
+            ("revisions", "id COLLATE \"C\""),
+            ("original_sources", "id COLLATE \"C\""),
+            ("source_references", "revision_id COLLATE \"C\", source_id COLLATE \"C\""),
+            ("record_links", "source_record_id COLLATE \"C\", target_record_id COLLATE \"C\", relation COLLATE \"C\""),
+            ("record_submissions", "author_id COLLATE \"C\", submission_id COLLATE \"C\""),
+            ("wiki_maintenance", "wiki_id COLLATE \"C\""),
+            ("knowledge_reviews", "sequence"),
+            ("edit_proposals", "id COLLATE \"C\""),
+            ("edit_conflicts", "id COLLATE \"C\""),
+            ("conflict_candidates", "conflict_id COLLATE \"C\", proposal_id COLLATE \"C\""),
+            ("conflict_resolutions", "id COLLATE \"C\""),
         ] {
-            let rows = sqlx::query(&format!("SELECT * FROM {table} ORDER BY rowid"))
+            let rows = sqlx::query(&format!("SELECT * FROM {table} ORDER BY {order_by}"))
                 .fetch_all(&self.pool)
                 .await
                 .unwrap();
@@ -114,10 +120,13 @@ impl TestClient {
                         let raw = row.try_get_raw(column.ordinal()).unwrap();
                         let value = if raw.is_null() {
                             Value::Null
-                        } else if raw.type_info().name() == "INTEGER" {
-                            json!(row.get::<i64, _>(column.ordinal()))
                         } else {
-                            json!(row.get::<String, _>(column.ordinal()))
+                            match raw.type_info().name() {
+                                "BOOL" => json!(row.get::<bool, _>(column.ordinal())),
+                                "INT4" => json!(row.get::<i32, _>(column.ordinal())),
+                                "INT8" => json!(row.get::<i64, _>(column.ordinal())),
+                                _ => json!(row.get::<String, _>(column.ordinal())),
+                            }
                         };
                         object.insert(column.name().into(), value);
                     }
@@ -135,14 +144,14 @@ impl TestClient {
             .tempdir()
             .unwrap()
             .keep();
-        eprintln!("scratch: {}", root.display());
         std::fs::write(root.join("index.html"), "<div id=app>fixture</div>").unwrap();
-        let pool = sipibrain::db::open(&root.join("test.db")).await.unwrap();
+        let (db, pool) = IsolatedTestDb::new_migrated().await;
         let router = sipibrain::api::application(pool.clone(), ORIGIN, &root)
             .await
             .unwrap();
         Self {
             root,
+            db,
             pool,
             router,
             cookie: String::new(),
@@ -152,9 +161,7 @@ impl TestClient {
 
     pub async fn reopen(&mut self) {
         self.pool.close().await;
-        self.pool = sipibrain::db::open(&self.root.join("test.db"))
-            .await
-            .unwrap();
+        self.pool = self.db.open_pool().await;
         self.router = sipibrain::api::application(self.pool.clone(), ORIGIN, &self.root)
             .await
             .unwrap();
@@ -252,7 +259,7 @@ impl TestClient {
             ("two", "programmer"),
         ] {
             sqlx::query(
-                "INSERT INTO users(id,username,password_hash,active,role) VALUES(?,?,?,1,?)",
+                "INSERT INTO users(id,username,password_hash,active,role) VALUES($1,$2,$3,true,$4)",
             )
             .bind(id)
             .bind(id)
@@ -263,13 +270,13 @@ impl TestClient {
             .unwrap();
         }
         for id in ["insight", "estimator"] {
-            sqlx::query("INSERT INTO agents(id,name,active) VALUES(?,?,1)")
+            sqlx::query("INSERT INTO agents(id,name,active) VALUES($1,$2,true)")
                 .bind(id)
                 .bind(id)
                 .execute(&self.pool)
                 .await
                 .unwrap();
-            sqlx::query("INSERT INTO wikis(id,agent_id,name) VALUES(?,?,?)")
+            sqlx::query("INSERT INTO wikis(id,agent_id,name) VALUES($1,$2,$3)")
                 .bind(id)
                 .bind(id)
                 .bind(id)
@@ -277,7 +284,10 @@ impl TestClient {
                 .await
                 .unwrap();
         }
-        sqlx::query("INSERT INTO wiki_assignments(user_id,wiki_id,assigned_by,assigned_at) VALUES('one','insight','admin','2026-11-16T00:00:00Z')").execute(&self.pool).await.unwrap();
+        sqlx::query("INSERT INTO wiki_assignments(user_id,wiki_id,assigned_by,assigned_at) VALUES('one','insight','admin','2026-11-16T00:00:00Z')")
+            .execute(&self.pool)
+            .await
+            .unwrap();
     }
 
     pub async fn assignment_count(&self) -> i64 {

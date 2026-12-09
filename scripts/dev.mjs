@@ -110,7 +110,11 @@ async function run(mode, components) {
       if (code !== 0) throw new Error('Development build failed.')
       await checkPorts(components)
       if (stopRequested) return
-      const env = { ...process.env, SIPIBRAIN_DATA_DIR: process.env.SIPIBRAIN_DATA_DIR || resolve(runtimeDir, 'data') }
+      const dbUrl = (process.env.SIPIBRAIN_DATABASE_URL || '').trim()
+      if (!dbUrl) {
+        throw new Error('Set SIPIBRAIN_DATABASE_URL to a PostgreSQL 18 connection string before starting the backend.')
+      }
+      const env = { ...process.env }
       if (mode === 'dev' || mode === 'dev-backend') env.SIPIBRAIN_DEV_ORIGIN = `http://${host}:${ports.ui}`
       start(resolve('backend/target/debug', 'sipibrain.exe'),
         ['serve', '--bind', `${host}:${ports.backend}`, '--static-dir', 'frontend/dist'], { env })

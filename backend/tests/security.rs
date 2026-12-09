@@ -245,7 +245,7 @@ async fn accounts_use_salted_phc_hashes_and_inactive_sessions_lose_authority() {
     );
     assert_ne!(hashes[0], hashes[1]);
     c.login("admin").await;
-    sqlx::query("UPDATE users SET active=0 WHERE id=?")
+    sqlx::query("UPDATE users SET active = false WHERE id=$1")
         .bind(admin.id)
         .execute(&c.pool)
         .await
