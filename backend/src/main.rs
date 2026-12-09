@@ -292,12 +292,28 @@ async fn run(cli: Cli) -> Result<(), String> {
                 #[cfg(not(feature = "local-connection-fixture"))]
                 sipibrain::agent_connection::Catalog::default()
             };
-            let app = api::application_with_catalog_and_vault(
+            let nexus_exchange = if let Some(path) =
+                std::env::var_os("SIPIBRAIN_NEXUS_EXCHANGE_CONFIG")
+            {
+                if bound.ip() != std::net::Ipv4Addr::LOCALHOST {
+                    return Err(
+                        "SIPI Nexus exchange requires an IPv4 loopback listener.".into(),
+                    );
+                }
+                Some(sipibrain::nexus_exchange::NexusExchangeRuntime::from_config_file(
+                    &PathBuf::from(path),
+                )?)
+            } else {
+                None
+            };
+            let app = api::application_with_nexus_exchange(
                 pool.clone(),
                 &origin,
                 &static_dir,
                 catalog,
                 sipibrain::windows_vault::from_environment(),
+                sipibrain::semantic_search::SemanticRuntime::default(),
+                nexus_exchange,
             )
             .await?;
             eprintln!("Synthetic data only. Local server: {origin}");

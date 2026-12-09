@@ -13,6 +13,7 @@ spec001-exchange-contract = []
 argon2 = "=0.6.0"
 axum = { version = "0.8", features = ["json", "query"] }
 clap = { version = "4", features = ["derive"] }
+ed25519-dalek = "2"
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

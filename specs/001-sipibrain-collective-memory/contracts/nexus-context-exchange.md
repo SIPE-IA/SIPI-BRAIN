@@ -1,6 +1,6 @@
 # SIPI Nexus: fragmento empresarial y confirmación de entrega
 
-**Estado:** diseño de integración de SIPI Brain 001 (FR-014–FR-017, SC-008–SC-010), contrastado con el checkout local de Nexus `b3526e0` (6 de diciembre de 2026). No acredita integración real. El [piloto anterior](agent-exchange.md) y su aprobación humana (FR-006/SC-002) conservan su alcance.
+**Estado:** acuerdo técnico `T084` aprobado el `2026-12-09` por **KEVIN (AI SIPECOM)** para el ensayo conjunto local (`127.0.0.1`, datos exclusivamente sintéticos, sin habilitación de datos reales). Contrastado con los repositorios locales `LLMwiki`, `sipe-sipi-nexus` y `sipe-sipi-estimador`. El [piloto anterior](agent-exchange.md) y su aprobación humana (FR-006/SC-002) conservan su alcance separado.
 
 **Regla:** Brain solo expone al conector de Nexus una proyección empresarial autorizada; Nexus la facilita al agente de la credencial; **solo Estimador puede confirmar que la incorporó a la conversación original**. Ni la respuesta de Nexus ni la señal «listo» constituyen ese recibo.
 
@@ -40,4 +40,18 @@ El perfil anterior de pruebas firmadas en todos los enlaces no es requisito de c
 | Credencial ajena, autorización revocada antes de recoger, manifiesto de ámbito distinto, revisión cambiada o conversación cerrada | No se entrega contenido si falla la autorización de origen; si falla la validación de destino, no se incorpora ni se confirma. Una segunda conversación recibe cero contexto. |
 | Llega solo `2xx`, `delivered` de Nexus o un recibo con otra huella, agente o conversación | Brain no confirma; si se pierde el recibo válido, consultarlo no provoca un segundo envío de contenido. |
 
-**Fuente del contraste:** Nexus `specs/001-context-mediation/contracts/agent-a2a.md` y `vault-source.md`; `specs/004-nexus-gap-closure/tasks.md`; implementación `apps/agents/sipi-nexus/src/nexus/application/context.py`. No se sustituye el contrato del otro repositorio ni se autoriza conexión a servicios reales.
+**Fuente del contraste:** Nexus `specs/001-context-mediation/contracts/agent-a2a.md` y `vault-source.md`; `specs/004-nexus-gap-closure/tasks.md`; implementación `apps/agents/sipi-nexus/src/nexus/application/context.py`.
+
+## 5. Acuerdo interoperable aprobado (`T084` — 2026-12-09)
+
+Aprobado para el entorno local en `127.0.0.1` con datos exclusivamente sintéticos (sin secretos en código ni habilitación de datos reales):
+
+| Parámetro | Acuerdo aprobado (`T084`) |
+|---|---|
+| Responsable designado (permisos empresariales, aprobación global y ensayo `SC-008`) | `KEVIN` — equipo `AI SIPECOM` |
+| Alcance | Intercambio empresarial A2A en loopback (`127.0.0.1`) entre `LLMwiki` (Brain), `sipe-sipi-nexus` (SIPI Nexus) y `sipe-sipi-estimador` (SIPI Estimador) con datos sintéticos (`A: a1, a2`, `B`, `C`, DepthWiki privado y patrón global). |
+| Modalidad A2A solo empresarial (Nexus) | Campo explícito `enterprise_only: true` en `request_context` y `collect_context` sobre `/a2a/jsonrpc`. En esta modalidad Nexus **no consulta ni emite `global_patterns`**, obtiene las proyecciones empresariales y el `manifest` desde el conector de bóveda de Brain y propaga `manifest` íntegro al destinatario. |
+| Algoritmo de firma y formato canónico | **Ed25519 (RFC 8032)** codificado en hexadecimal (128 caracteres hex por firma de 64 bytes). Brain firma `canonical_manifest_payload` (`version\|issuer\|request_id\|context_id\|recipient_agent_id\|origin_wiki_id\|company_id\|project_id\|fragment_id:revision_id:projection_hash,...`) con su clave privada Ed25519. Estimador firma `canonical_receipt_payload` (`version\|issuer\|audience\|request_id\|context_id\|conversation_ref\|manifest_hash\|incorporation_event_id\|confirmed_at`) con su clave privada Ed25519 independiente del Bearer. |
+| Gestión de claves (sin secretos en repositorio) | Claves privadas y públicas cargadas exclusivamente desde archivos locales absolutos referenciados por variables de entorno privadas en el arranque (`SIPIBRAIN_NEXUS_EXCHANGE_CONFIG` en Brain, configuración privada del entorno en Estimador). Ninguna clave ni token se persiste en Git, logs ni recibos. |
+| Operaciones de bóveda y consulta de recibo en Brain | Deshabilitadas por defecto (`404`/`503` sin configuración explícita). Cuando se habilitan en loopback: `POST /api/nexus-exchange/v1/projections` (bóveda solo lectura autenticada por token del conector Nexus; prepara proyección + manifiesto firmado y marca entrega en `awaiting_receipt` al entregarse a Nexus), `POST /api/nexus-exchange/v1/receipts` (valida firma Ed25519 de Estimador y confirma de forma idempotente), y `GET /api/nexus-exchange/v1/deliveries/{request_id}` (consulta de estado/recibo sin cuerpo y sin reenvío de fragmentos). |
+| Vínculo de conversación en Estimador | Mapa de estado del lado servidor `conversation_ref → {context_id, request_id, company_id, client_id, project_id, closed}` (nunca derivado de texto de prompt). Valida firma Ed25519 del manifiesto de Brain, huellas SHA-256 y ausencia de `global_patterns`/campos privados; incorpora exactamente una vez solo en la conversación abierta original y emite/reenvía el recibo firmado por consulta sin volver a pedir contenido. |
