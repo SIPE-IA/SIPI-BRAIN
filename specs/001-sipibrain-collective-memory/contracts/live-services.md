@@ -11,7 +11,7 @@
 **Restricciones**:
 - Este documento **no** contiene valores secretos, tokens ni credenciales reales.
 - No descubre puertos por escaneo ni reutiliza sesiones ambientales.
-- **SIPI Nexus** queda fuera de alcance del recorrido `SC-002` del piloto anterior y no actúa como mediador en esta prueba; la frontera objetivo con SIPI Nexus se documenta aparte en [nexus-context-exchange.md](nexus-context-exchange.md).
+- **SIPI Nexus** queda fuera de alcance del recorrido `SC-002` del piloto anterior y no actúa como mediador en esta prueba; la frontera objetivo con SIPI Nexus y el acuerdo aprobado `T084` (2026-12-09, responsable designado `KEVIN / AI SIPECOM`, modalidad solo empresarial A2A, firmas Ed25519 de manifiesto y recibo, consulta de recibo sin reenvío de cuerpo y ensayo sintético `SC-008` en loopback) se documentan aparte en [nexus-context-exchange.md](nexus-context-exchange.md#5-acuerdo-interoperable-aprobado-t084--2026-12-09).
 - Mientras los apartados obligatorios permanezcan `PENDIENTE`, los adaptadores reales en `backend/src/integrations.rs` siguen deshabilitados y `T036`–`T038`, `T052` y `SC-002` continúan bloqueados.
 
 ---

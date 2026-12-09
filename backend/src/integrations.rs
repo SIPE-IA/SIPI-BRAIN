@@ -508,14 +508,14 @@ async fn record_receipt(
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectionManifestItem {
     pub fragment_id: String,
     pub revision_id: String,
     pub projection_hash: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectionManifest {
     pub version: u8,
     pub issuer: String,
@@ -530,13 +530,13 @@ pub struct ProjectionManifest {
     pub signature: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectedFragment {
     pub fragment_id: String,
     pub projected_text: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NexusProjectionBundle {
     pub request_id: String,
     pub context_id: String,
@@ -547,13 +547,14 @@ pub struct NexusProjectionBundle {
 }
 
 /// Ready signal carries ONLY correlation identifiers; never body text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReadySignal {
     pub request_id: String,
     pub context_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NexusExchangeDecisionInput {
     pub decision_id: String,
     pub request_id: String,
@@ -571,7 +572,8 @@ pub struct NexusExchangeDecisionInput {
     pub revoked_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecipientReceipt {
     pub version: u8,
     pub issuer: String,
@@ -602,13 +604,13 @@ pub struct IncorporationResult {
     pub receipt: RecipientReceipt,
 }
 
-pub trait ManifestSigner {
+pub trait ManifestSigner: Sync {
     fn issuer(&self) -> &str;
     fn sign_manifest(&self, canonical_payload: &str) -> String;
     fn verify_manifest(&self, issuer: &str, canonical_payload: &str, signature: &str) -> bool;
 }
 
-pub trait ReceiptVerifier {
+pub trait ReceiptVerifier: Sync {
     fn verify_receipt(&self, receipt: &RecipientReceipt, canonical_payload: &str) -> bool;
 }
 
@@ -1205,6 +1207,10 @@ pub async fn confirm_nexus_delivery(
     })
     .await
 }
+
+pub use crate::nexus_exchange::{
+    Ed25519ManifestSigner, Ed25519ReceiptVerifier, NexusExchangeRuntime,
+};
 
 pub async fn get_nexus_delivery(
     pool: &PgPool,
