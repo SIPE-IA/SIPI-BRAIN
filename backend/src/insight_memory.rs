@@ -143,7 +143,7 @@ async fn authority(
     project_id: &str,
     write_task: Option<&str>,
 ) -> Result<(String, String), ApiError> {
-    sqlx::query_as(
+    let sql = if write_task.is_some() {
         "SELECT w.id, p.author_id FROM insight_principals p
          JOIN agents a ON a.id=p.agent_id AND a.active = true
          JOIN users u ON u.id=p.author_id AND u.active = false AND u.insight_technical_author = true
@@ -151,19 +151,32 @@ async fn authority(
          JOIN insight_grants g ON g.agent_id=a.id
          JOIN projects pr ON pr.id=g.project_id AND pr.client_id=g.client_id
          WHERE a.id=$1 AND g.client_id=$2 AND g.project_id=$3
-           AND CASE WHEN $4::text IS NULL THEN g.can_read = true ELSE g.can_write = true AND EXISTS (
+           AND g.can_write = true AND EXISTS (
                SELECT 1 FROM insight_tasks t WHERE t.agent_id=a.id AND t.wiki_id=w.id
-                AND t.client_id=g.client_id AND t.project_id=g.project_id AND t.id=$5
-           ) END",
-    )
-    .bind(&agent.0)
-    .bind(client_id)
-    .bind(project_id)
-    .bind(write_task)
-    .bind(write_task)
-    .fetch_optional(conn)
-    .await?
-    .ok_or(ApiError(ErrorCode::Forbidden))
+                AND t.client_id=g.client_id AND t.project_id=g.project_id AND t.id=$4
+           )
+         FOR SHARE OF a, g"
+    } else {
+        "SELECT w.id, p.author_id FROM insight_principals p
+         JOIN agents a ON a.id=p.agent_id AND a.active = true
+         JOIN users u ON u.id=p.author_id AND u.active = false AND u.insight_technical_author = true
+         JOIN wikis w ON w.agent_id=a.id
+         JOIN insight_grants g ON g.agent_id=a.id
+         JOIN projects pr ON pr.id=g.project_id AND pr.client_id=g.client_id
+         WHERE a.id=$1 AND g.client_id=$2 AND g.project_id=$3
+           AND g.can_read = true"
+    };
+    let mut query = sqlx::query_as(sql)
+        .bind(&agent.0)
+        .bind(client_id)
+        .bind(project_id);
+    if let Some(task_id) = write_task {
+        query = query.bind(task_id);
+    }
+    query
+        .fetch_optional(conn)
+        .await?
+        .ok_or(ApiError(ErrorCode::Forbidden))
 }
 
 async fn verify_project_sources(
@@ -381,6 +394,9 @@ async fn context(
     let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
     let Query(scope) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
     let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let (wiki, _) = authority(&mut tx, &agent, &scope.client_id, &scope.project_id, None).await?;
     let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT r.id, v.id, r.title, v.body_markdown, v.epistemic_kind,
@@ -422,11 +438,15 @@ async fn context(
 
     let dispute_rows: Vec<(String, String, String, String, String, String, String)> =
         sqlx::query_as(
-            "SELECT id, record_id, disputed_revision_id, original_source_ids,
-                    contradicting_source_ids, note, created_at
-             FROM insight_decision_disputes
-             WHERE wiki_id = $1 AND client_id = $2 AND project_id = $3 AND state = 'open'
-             ORDER BY created_at, id",
+            "SELECT d.id, d.record_id, d.disputed_revision_id, d.original_source_ids,
+                    d.contradicting_source_ids, d.note, d.created_at
+             FROM insight_decision_disputes d
+             JOIN records r
+               ON r.id = d.record_id
+              AND r.head_revision_id = d.disputed_revision_id
+              AND r.state = 'active'
+             WHERE d.wiki_id = $1 AND d.client_id = $2 AND d.project_id = $3 AND d.state = 'open'
+             ORDER BY d.created_at, d.id COLLATE \"C\"",
         )
         .bind(&wiki)
         .bind(&scope.client_id)
@@ -619,13 +639,35 @@ async fn load_citation_detail_on(
     client_id: &str,
     project_id: &str,
     record_id: &str,
+    require_agent_eligibility: bool,
 ) -> Result<Option<InsightCitationDetail>, ApiError> {
-    let header_row: Option<(String, String, String, String)> = sqlx::query_as(
+    let header_sql = if require_agent_eligibility {
         "SELECT r.head_revision_id, r.title, v.body_markdown, v.epistemic_kind
          FROM records r
          JOIN revisions v ON v.id = r.head_revision_id AND v.record_id = r.id
-         WHERE r.id = $1 AND r.wiki_id = $2 AND r.client_id = $3 AND r.project_id = $4",
-    )
+         WHERE r.id = $1 AND r.wiki_id = $2 AND r.client_id = $3 AND r.project_id = $4
+           AND r.state = 'active'
+           AND v.epistemic_kind IN ('verified_fact', 'decision')
+           AND EXISTS (
+               SELECT 1 FROM source_references f
+               JOIN original_sources s ON s.id = f.source_id
+               WHERE f.revision_id = v.id
+                 AND s.wiki_id = r.wiki_id
+                 AND s.project_id = r.project_id
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM source_references f
+               JOIN original_sources s ON s.id = f.source_id
+               WHERE f.revision_id = v.id
+                 AND (s.wiki_id <> r.wiki_id OR s.project_id IS DISTINCT FROM r.project_id)
+           )"
+    } else {
+        "SELECT r.head_revision_id, r.title, v.body_markdown, v.epistemic_kind
+         FROM records r
+         JOIN revisions v ON v.id = r.head_revision_id AND v.record_id = r.id
+         WHERE r.id = $1 AND r.wiki_id = $2 AND r.client_id = $3 AND r.project_id = $4"
+    };
+    let header_row: Option<(String, String, String, String)> = sqlx::query_as(header_sql)
     .bind(record_id)
     .bind(wiki_id)
     .bind(client_id)
@@ -748,7 +790,7 @@ async fn load_citation_detail_on(
         for sid in &all_source_ids {
             params.push_bind(sid);
         }
-        params.push_unseparated(") ORDER BY id");
+        params.push_unseparated(") ORDER BY id COLLATE \"C\"");
         let source_rows: Vec<(String, String, String, String, String)> =
             query.build_query_as().fetch_all(&mut *conn).await?;
         sources = source_rows
@@ -789,9 +831,12 @@ async fn get_record_citation(
     let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
     let Query(scope) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
     let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let (wiki, _) = authority(&mut tx, &agent, &scope.client_id, &scope.project_id, None).await?;
     let detail =
-        load_citation_detail_on(&mut tx, &wiki, &scope.client_id, &scope.project_id, &record_id)
+        load_citation_detail_on(&mut tx, &wiki, &scope.client_id, &scope.project_id, &record_id, true)
             .await?
             .ok_or(ApiError(ErrorCode::Forbidden))?;
     tx.commit().await?;
@@ -805,6 +850,9 @@ pub async fn human_citation_detail(
     record_id: &str,
 ) -> Result<InsightCitationDetail, ApiError> {
     let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     access::assignment_on(&mut tx, &user.id, wiki_id).await?;
     let scope: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT client_id, project_id FROM records WHERE id = $1 AND wiki_id = $2")
@@ -817,7 +865,7 @@ pub async fn human_citation_detail(
     };
     require_human_insight_scope_on(&mut tx, &user.id, wiki_id, &client_id, &project_id).await?;
     let detail =
-        load_citation_detail_on(&mut tx, wiki_id, &client_id, &project_id, record_id)
+        load_citation_detail_on(&mut tx, wiki_id, &client_id, &project_id, record_id, false)
             .await?
             .ok_or(ApiError(ErrorCode::NotFound))?;
     tx.commit().await?;
@@ -853,6 +901,7 @@ async fn update_revision(
     if input.epistemic_kind == EpistemicKind::Assumption
         || input.body_markdown.trim().is_empty()
         || input.change_note.trim().is_empty()
+        || input.change_note.trim().chars().count() > 2000
         || input.base_revision_id.trim().is_empty()
     {
         return Err(ApiError(ErrorCode::InvalidInput));
@@ -894,9 +943,12 @@ async fn update_revision(
                 let orig_sources: Vec<String> = sqlx::query_scalar(
                     "SELECT s.id FROM source_references f
                      JOIN original_sources s ON s.id = f.source_id
-                     WHERE f.revision_id = $1 ORDER BY s.id",
+                     WHERE f.revision_id = $1 AND s.wiki_id = $2 AND s.project_id = $3
+                     ORDER BY s.id COLLATE \"C\"",
                 )
                 .bind(&input.base_revision_id)
+                .bind(&wiki)
+                .bind(&input.project_id)
                 .fetch_all(&mut *conn)
                 .await?;
                 return Ok(if prev_outcome == "revision_confirmed" {
@@ -924,11 +976,15 @@ async fn update_revision(
                 });
             }
 
-            // Target record must exist in exact authorized (wiki, client, project) scope and be active
+            // Target record must exist in exact authorized (wiki, client, project) scope, be active,
+            // have verified/decision epistemic kind, and reference ONLY sources in (wiki, project).
             let rec_row: Option<(String, i32)> = sqlx::query_as(
-                "SELECT head_revision_id, generation
-                 FROM records
-                 WHERE id = $1 AND wiki_id = $2 AND client_id = $3 AND project_id = $4 AND state = 'active'",
+                "SELECT r.head_revision_id, r.generation
+                 FROM records r
+                 JOIN revisions v ON v.id = r.head_revision_id AND v.record_id = r.id
+                 WHERE r.id = $1 AND r.wiki_id = $2 AND r.client_id = $3 AND r.project_id = $4
+                   AND r.state = 'active'
+                   AND v.epistemic_kind IN ('verified_fact', 'decision')",
             )
             .bind(&record_id)
             .bind(&wiki)
@@ -948,11 +1004,26 @@ async fn update_revision(
                 return Err(ApiError(ErrorCode::ConflictChanged));
             }
 
+            let foreign_head_sources: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM source_references f
+                 JOIN original_sources s ON s.id = f.source_id
+                 WHERE f.revision_id = $1
+                   AND (s.wiki_id <> $2 OR s.project_id IS DISTINCT FROM $3)",
+            )
+            .bind(&current_head)
+            .bind(&wiki)
+            .bind(&input.project_id)
+            .fetch_one(&mut *conn)
+            .await?;
+            if foreign_head_sources > 0 {
+                return Err(ApiError(ErrorCode::Forbidden));
+            }
+
             let orig_sources: Vec<String> = sqlx::query_scalar(
                 "SELECT s.id FROM source_references f
                  JOIN original_sources s ON s.id = f.source_id
                  WHERE f.revision_id = $1 AND s.wiki_id = $2 AND s.project_id = $3
-                 ORDER BY s.id",
+                 ORDER BY s.id COLLATE \"C\"",
             )
             .bind(&current_head)
             .bind(&wiki)
@@ -1296,6 +1367,9 @@ pub async fn human_task_usage(
     task_id: &str,
 ) -> Result<InsightTaskUsage, ApiError> {
     let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     access::assignment_on(&mut tx, &user.id, wiki_id).await?;
     let row: Option<(String, String, Option<String>, Option<i32>)> = sqlx::query_as(
         "SELECT client_id, project_id, observed_models, total_tokens

@@ -814,3 +814,417 @@ async fn hu5_task_usage_records_verified_models_nullable_tokens_and_enforces_hum
     .unwrap();
     assert_eq!(f.client.get(human_url).await.status, 404);
 }
+
+#[tokio::test]
+async fn t031_inactive_agent_and_strict_read_write_separation_across_all_endpoints() {
+    let mut f = Fixture::new().await;
+    let saved = f.post(Fixture::payload(), verified).await;
+    assert_eq!(saved.status, 201);
+    let record_id = saved.body["record_id"].as_str().unwrap().to_owned();
+    let rev_id = saved.body["revision_id"].as_str().unwrap().to_owned();
+
+    // Grant human project permission for manager-deactivation probe.
+    sipibrain::services::designate_company_permission_manager(
+        &f.client.pool,
+        "admin",
+        "mgr-t031",
+    )
+    .await
+    .unwrap();
+    let mgr = admin_user();
+    sipibrain::insight_memory::grant_human_project_permission(
+        &f.client.pool,
+        &mgr,
+        "one",
+        "insight",
+        "client-a",
+        "project-a",
+    )
+    .await
+    .unwrap();
+    f.client.session().await;
+    f.client.login("one").await;
+
+    // 1. Read-only grant (`can_read = true, can_write = false`): reads pass, ALL write routes 403.
+    sqlx::query("UPDATE insight_grants SET can_read = true, can_write = false WHERE agent_id = 'insight'")
+        .execute(&f.client.pool)
+        .await
+        .unwrap();
+    let before = f.client.business_snapshot().await;
+    assert_eq!(
+        f.send("GET", "/api/agent-memory/v1/context?client_id=client-a&project_id=project-a", None, verified).await.status,
+        200
+    );
+    assert_eq!(
+        f.send("GET", &format!("/api/agent-memory/v1/records/{record_id}?client_id=client-a&project_id=project-a"), None, verified).await.status,
+        200
+    );
+    assert_eq!(
+        f.send(
+            "POST",
+            &format!("/api/agent-memory/v1/records/{record_id}/revisions"),
+            Some(json!({
+                "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "base_revision_id": rev_id,
+                "explicit_substitution": true,
+                "epistemic_kind": "decision",
+                "body_markdown": "Denied update",
+                "change_note": "No write grant",
+                "source_ids": ["source-a"]
+            })),
+            verified,
+        ).await.status,
+        403
+    );
+    assert_eq!(
+        f.send(
+            "POST",
+            "/api/agent-memory/v1/pending-questions",
+            Some(json!({
+                "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "question_text": "Denied question",
+                "origin_ref": "rfd-1"
+            })),
+            verified,
+        ).await.status,
+        403
+    );
+    assert_eq!(
+        f.send(
+            "PUT",
+            "/api/agent-memory/v1/tasks/synthetic-rfd-a/usage",
+            Some(json!({
+                "client_id": "client-a", "project_id": "project-a",
+                "observed_models": ["m1"], "total_tokens": 10
+            })),
+            verified,
+        ).await.status,
+        403
+    );
+    assert_eq!(f.client.business_snapshot().await, before);
+
+    // 2. Write-only grant (`can_read = false, can_write = true`): reads 403.
+    sqlx::query("UPDATE insight_grants SET can_read = false, can_write = true WHERE agent_id = 'insight'")
+        .execute(&f.client.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.send("GET", "/api/agent-memory/v1/context?client_id=client-a&project_id=project-a", None, verified).await.status,
+        403
+    );
+    assert_eq!(
+        f.send("GET", &format!("/api/agent-memory/v1/records/{record_id}?client_id=client-a&project_id=project-a"), None, verified).await.status,
+        403
+    );
+
+    // 3. Inactive agent (`agents.active = false`) denies ALL 6 agent routes AND both human endpoints.
+    sqlx::query("UPDATE insight_grants SET can_read = true, can_write = true WHERE agent_id = 'insight'")
+        .execute(&f.client.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE agents SET active = false WHERE id = 'insight'")
+        .execute(&f.client.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.send("GET", "/api/agent-memory/v1/context?client_id=client-a&project_id=project-a", None, verified).await.status,
+        403
+    );
+    assert_eq!(
+        f.send("GET", &format!("/api/agent-memory/v1/records/{record_id}?client_id=client-a&project_id=project-a"), None, verified).await.status,
+        403
+    );
+    assert_eq!(f.post(Fixture::payload(), verified).await.status, 403);
+    assert_eq!(
+        f.client.get(&format!("/api/wikis/insight/insight-citations/{record_id}")).await.status,
+        404
+    );
+    assert_eq!(
+        f.client.get("/api/wikis/insight/insight-tasks/synthetic-rfd-a/usage").await.status,
+        404
+    );
+
+    // 4. Re-enable agent, then deactivate granting manager -> human endpoints immediately return 404.
+    sqlx::query("UPDATE agents SET active = true WHERE id = 'insight'")
+        .execute(&f.client.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.client.get(&format!("/api/wikis/insight/insight-citations/{record_id}")).await.status,
+        200
+    );
+    sqlx::query("UPDATE company_permission_managers SET active = false WHERE user_id = 'admin'")
+        .execute(&f.client.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.client.get(&format!("/api/wikis/insight/insight-citations/{record_id}")).await.status,
+        404
+    );
+    assert_eq!(
+        f.client.get("/api/wikis/insight/insight-tasks/synthetic-rfd-a/usage").await.status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn t031_agent_citation_and_revision_reject_assumption_conflicted_foreign_sources_and_oversized_note() {
+    let f = Fixture::new().await;
+    sqlx::query("UPDATE insight_grants SET can_read = true, can_write = true WHERE agent_id = 'insight'")
+        .execute(&f.client.pool)
+        .await
+        .unwrap();
+
+    // Seed an assumption record, a conflicted record, and a mixed/foreign-source record in (insight, client-a, project-a).
+    sqlx::raw_sql(
+        "INSERT INTO records(id, wiki_id, title, kind, project_id, client_id, head_revision_id, generation, state) VALUES
+            ('rec-assump', 'insight', 'Human assumption', 'note', 'project-a', 'client-a', 'rev-assump', 1, 'active'),
+            ('rec-conf', 'insight', 'Conflicted decision', 'decision', 'project-a', 'client-a', 'rev-conf', 1, 'conflicted'),
+            ('rec-mixed', 'insight', 'Mixed sources decision', 'decision', 'project-a', 'client-a', 'rev-mixed', 1, 'active');
+         INSERT INTO revisions(id, record_id, parent_revision_id, body_markdown, author_id, created_at, epistemic_kind) VALUES
+            ('rev-assump', 'rec-assump', NULL, 'Unverified assumption text', 'one', '2026-12-01', 'assumption'),
+            ('rev-conf', 'rec-conf', NULL, 'Conflicted decision text', 'one', '2026-12-01', 'decision'),
+            ('rev-mixed', 'rec-mixed', NULL, 'Decision citing foreign source', 'one', '2026-12-01', 'decision');
+         INSERT INTO source_references(revision_id, source_id) VALUES
+            ('rev-assump', 'source-a'),
+            ('rev-conf', 'source-a'),
+            ('rev-mixed', 'source-a'),
+            ('rev-mixed', 'source-other');",
+    )
+    .execute(&f.client.pool)
+    .await
+    .unwrap();
+
+    // HIGH-2: Agent GET /records/{id} MUST reject assumption, conflicted, and foreign-source records with 403.
+    for rid in ["rec-assump", "rec-conf", "rec-mixed"] {
+        let reply = f
+            .send(
+                "GET",
+                &format!("/api/agent-memory/v1/records/{rid}?client_id=client-a&project_id=project-a"),
+                None,
+                verified,
+            )
+            .await;
+        assert_eq!(reply.status, 403, "agent citation endpoint must reject {rid}");
+    }
+
+    // MEDIUM-2: POST /records/{id}/revisions MUST reject assumption and mixed-source base revisions with 403.
+    for (rid, base_rev) in [("rec-assump", "rev-assump"), ("rec-mixed", "rev-mixed")] {
+        let reply = f
+            .send(
+                "POST",
+                &format!("/api/agent-memory/v1/records/{rid}/revisions"),
+                Some(json!({
+                    "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+                    "submission_id": uuid::Uuid::new_v4().to_string(),
+                    "base_revision_id": base_rev,
+                    "explicit_substitution": false,
+                    "epistemic_kind": "decision",
+                    "body_markdown": "Attempted dispute",
+                    "change_note": "Trying to dispute ineligible record",
+                    "source_ids": ["source-a"]
+                })),
+                verified,
+            )
+            .await;
+        assert_eq!(reply.status, 403, "revision endpoint must reject ineligible base {rid}");
+    }
+
+    // MEDIUM-4: change_note > 2000 chars MUST return 400 InvalidInput before DB lock (never 500).
+    let saved = f.post(Fixture::payload(), verified).await;
+    assert_eq!(saved.status, 201);
+    let record_id = saved.body["record_id"].as_str().unwrap();
+    let rev_id = saved.body["revision_id"].as_str().unwrap();
+    let oversized_note = "n".repeat(2001);
+    let bad_note = f
+        .send(
+            "POST",
+            &format!("/api/agent-memory/v1/records/{record_id}/revisions"),
+            Some(json!({
+                "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "base_revision_id": rev_id,
+                "explicit_substitution": false,
+                "epistemic_kind": "decision",
+                "body_markdown": "Valid body",
+                "change_note": oversized_note,
+                "source_ids": ["source-a"]
+            })),
+            verified,
+        )
+        .await;
+    assert_eq!(bad_note.status, 400);
+}
+
+#[tokio::test]
+async fn t031_concurrent_revisions_pending_questions_and_repeatable_read_snapshot() {
+    let f = Fixture::new().await;
+    sqlx::query("UPDATE insight_grants SET can_read = true, can_write = true WHERE agent_id = 'insight'")
+        .execute(&f.client.pool)
+        .await
+        .unwrap();
+
+    let saved = f.post(Fixture::payload(), verified).await;
+    assert_eq!(saved.status, 201);
+    let record_id = saved.body["record_id"].as_str().unwrap().to_owned();
+    let rev1 = saved.body["revision_id"].as_str().unwrap().to_owned();
+
+    // 1. Concurrent distinct explicit substitutions against the same base_revision_id:
+    // strictly ONE 201 and ONE 409 conflict_changed, generation == 2.
+    let path = format!("/api/agent-memory/v1/records/{record_id}/revisions");
+    let p1 = json!({
+        "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+        "submission_id": uuid::Uuid::new_v4().to_string(),
+        "base_revision_id": rev1,
+        "explicit_substitution": true,
+        "epistemic_kind": "decision",
+        "body_markdown": "Revision A wins",
+        "change_note": "Substitution A",
+        "source_ids": ["source-a"]
+    });
+    let p2 = json!({
+        "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+        "submission_id": uuid::Uuid::new_v4().to_string(),
+        "base_revision_id": rev1,
+        "explicit_substitution": true,
+        "epistemic_kind": "decision",
+        "body_markdown": "Revision B loses",
+        "change_note": "Substitution B",
+        "source_ids": ["source-a"]
+    });
+    let (r1, r2) = tokio::join!(
+        f.send("POST", &path, Some(p1), verified),
+        f.send("POST", &path, Some(p2), verified),
+    );
+    let mut statuses = [r1.status, r2.status];
+    statuses.sort();
+    assert_eq!(statuses, [201, 409]);
+    let winner_rev = if r1.status == 201 {
+        r1.body["revision_id"].as_str().unwrap().to_owned()
+    } else {
+        r2.body["revision_id"].as_str().unwrap().to_owned()
+    };
+
+    // 2. HIGH-1: Concurrent GET /context racing with dispute creation on winner_rev MUST NEVER
+    // return the same record_id in both `antecedentes` and `disputas`.
+    let dispute_payload = json!({
+        "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+        "submission_id": uuid::Uuid::new_v4().to_string(),
+        "base_revision_id": winner_rev,
+        "explicit_substitution": false,
+        "epistemic_kind": "decision",
+        "body_markdown": "Contradicting evidence",
+        "change_note": "Contradiction without explicit substitution",
+        "source_ids": ["source-a"]
+    });
+    let ctx_url = "/api/agent-memory/v1/context?client_id=client-a&project_id=project-a";
+    let (disp_reply, ctx_a, ctx_b, ctx_c) = tokio::join!(
+        f.send("POST", &path, Some(dispute_payload), verified),
+        f.send("GET", ctx_url, None, verified),
+        f.send("GET", ctx_url, None, verified),
+        f.send("GET", ctx_url, None, verified),
+    );
+    assert_eq!(disp_reply.status, 201);
+    for ctx in [ctx_a, ctx_b, ctx_c] {
+        assert_eq!(ctx.status, 200);
+        let in_ant = ctx.body["antecedentes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["record_id"] == record_id);
+        let in_disp = ctx.body["disputas"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v["record_id"] == record_id));
+        assert!(
+            !(in_ant && in_disp),
+            "torn read: record appeared simultaneously in antecedentes and disputas: {}",
+            ctx.body
+        );
+    }
+
+    // 3. Concurrent identical + mutated POST /pending-questions with same submission_id.
+    let sub_id = uuid::Uuid::new_v4().to_string();
+    let q_same = json!({
+        "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+        "submission_id": sub_id,
+        "question_text": "Should SSO be enabled in phase 2?",
+        "origin_ref": "rfd-q1"
+    });
+    let q_mut = json!({
+        "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+        "submission_id": sub_id,
+        "question_text": "Different mutated question",
+        "origin_ref": "rfd-q1"
+    });
+    let (qa, qb, qc) = tokio::join!(
+        f.send("POST", "/api/agent-memory/v1/pending-questions", Some(q_same.clone()), verified),
+        f.send("POST", "/api/agent-memory/v1/pending-questions", Some(q_same), verified),
+        f.send("POST", "/api/agent-memory/v1/pending-questions", Some(q_mut), verified),
+    );
+    let q_count: i64 = sqlx::query_scalar("SELECT count(*) FROM insight_pending_questions")
+        .fetch_one(&f.client.pool)
+        .await
+        .unwrap();
+    assert_eq!(q_count, 1, "concurrent replays must create strictly 1 question row");
+    let ok_ids: Vec<&str> = [&qa, &qb, &qc]
+        .into_iter()
+        .filter(|r| r.status == 201)
+        .map(|r| r.body["question_id"].as_str().unwrap())
+        .collect();
+    assert!(!ok_ids.is_empty());
+    assert!(ok_ids.iter().all(|id| *id == ok_ids[0]));
+    assert!([qa.status, qb.status, qc.status].contains(&409));
+}
+
+#[tokio::test]
+async fn t031_write_lock_revocation_race_blocks_waiting_writes() {
+    let f = Fixture::new().await;
+    let mut lock_tx = f.client.pool.begin().await.unwrap();
+    // Hold the exact advisory lock used by db::write while revoking can_write.
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(sipibrain::db::BUSINESS_WRITE_LOCK_KEY)
+        .execute(&mut *lock_tx)
+        .await
+        .unwrap();
+
+    let wait_q = f.send(
+        "POST",
+        "/api/agent-memory/v1/pending-questions",
+        Some(json!({
+            "client_id": "client-a", "project_id": "project-a", "task_id": "synthetic-rfd-a",
+            "submission_id": uuid::Uuid::new_v4().to_string(),
+            "question_text": "Should fail after revocation",
+            "origin_ref": "rfd-race"
+        })),
+        verified,
+    );
+    let wait_usage = f.send(
+        "PUT",
+        "/api/agent-memory/v1/tasks/synthetic-rfd-a/usage",
+        Some(json!({
+            "client_id": "client-a", "project_id": "project-a",
+            "observed_models": ["m1"], "total_tokens": 99
+        })),
+        verified,
+    );
+
+    let revoker = async {
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        sqlx::query("UPDATE insight_grants SET can_write = false WHERE agent_id = 'insight'")
+            .execute(&mut *lock_tx)
+            .await
+            .unwrap();
+        lock_tx.commit().await.unwrap();
+    };
+
+    let (q_res, u_res, _) = tokio::join!(wait_q, wait_usage, revoker);
+    assert_eq!(q_res.status, 403, "waiting pending-question must fail closed after revocation");
+    assert_eq!(u_res.status, 403, "waiting usage update must fail closed after revocation");
+    let q_count: i64 = sqlx::query_scalar("SELECT count(*) FROM insight_pending_questions")
+        .fetch_one(&f.client.pool)
+        .await
+        .unwrap();
+    assert_eq!(q_count, 0);
+}

@@ -338,6 +338,9 @@ pub async fn web_semantic_search(
     // Step 4: Single read transaction re-verifying wiki access, company read permissions,
     // active head revision, and exact cosine ranking (deduplicated per record BEFORE limit).
     let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     access::wiki_access_on(&mut tx, &user.id, wiki_id, false).await?;
     let now_unix = time::OffsetDateTime::now_utc().unix_timestamp();
 
@@ -450,6 +453,9 @@ pub async fn agent_semantic_search(
     // Step 4: Single read transaction re-verifying principal, grant, scope, eligibility,
     // references, and exact cosine distance (deduplicated per record BEFORE limit).
     let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
     let wiki_id =
         authorize_insight_read(&mut tx, agent_id, &input.client_id, &input.project_id).await?;
 
