@@ -439,6 +439,61 @@ async fn sc003_and_sc004_web_hybrid_context_coverage_latency_and_graceful_degrad
         "SC-003 requires p95 < 250ms on synthetic corpus, got {p95}ms"
     );
 
+    // T024: Verify 70 % semantic / 30 % graph-expansion mixed quota & redistribution (FR-009):
+    // - limit = 5 -> graph_quota = max(1, floor(5 * 30 / 100)) = 1, semantic_quota = 4
+    // - limit = 2 -> graph_quota = 0, semantic_quota = 2
+    let quota_5 = client
+        .post(
+            "/api/wikis/insight/hybrid-context",
+            json!({
+                "query": "factura electronica impuestos SRI comprobante tributario",
+                "max_hops": 2,
+                "limit": 5
+            }),
+        )
+        .await;
+    assert_eq!(quota_5.status, 200);
+    let q5_recs = quota_5.body["records"].as_array().unwrap();
+    assert_eq!(q5_recs.len(), 5);
+    let q5_sem_count = q5_recs.iter().filter(|r| r["origin"] == "semantic").count();
+    let q5_graph_count = q5_recs
+        .iter()
+        .filter(|r| r["origin"] == "graph_expansion")
+        .count();
+    assert_eq!(
+        q5_sem_count, 4,
+        "limit=5 with distinct graph neighbor records must allocate 4 semantic slots"
+    );
+    assert_eq!(
+        q5_graph_count, 1,
+        "limit=5 must reserve 1 graph_expansion slot (30% floor, min 1)"
+    );
+    // Semantic hits must precede graph_expansion hits, with 0 duplicates.
+    assert_eq!(q5_recs[4]["origin"], "graph_expansion");
+    let q5_ids: HashSet<&str> = q5_recs
+        .iter()
+        .map(|r| r["record_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(q5_ids.len(), 5);
+
+    let quota_2 = client
+        .post(
+            "/api/wikis/insight/hybrid-context",
+            json!({
+                "query": "factura electronica impuestos SRI comprobante tributario",
+                "max_hops": 2,
+                "limit": 2
+            }),
+        )
+        .await;
+    assert_eq!(quota_2.status, 200);
+    let q2_recs = quota_2.body["records"].as_array().unwrap();
+    assert_eq!(q2_recs.len(), 2);
+    assert!(
+        q2_recs.iter().all(|r| r["origin"] == "semantic"),
+        "limit < 3 must prioritize semantic hits (graph_quota = 0)"
+    );
+
     // Source-only trap MUST NEVER rank first for unindexed sentinel marker.
     let trap = client
         .post(

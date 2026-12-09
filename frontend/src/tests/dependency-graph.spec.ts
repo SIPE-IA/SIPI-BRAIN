@@ -40,6 +40,22 @@ test('dependencies tab renders catalog, impact with disputes, opens record/sourc
     if (url.pathname.endsWith('/graph/entities') && (!init?.method || init.method === 'GET')) {
       return jsonResponse({ items: [billingEntity] })
     }
+    if (url.pathname.endsWith('/graph/entities/ent-svc-billing') && init?.method === 'PATCH') {
+      const payload = JSON.parse(String(init.body ?? '{}'))
+      return jsonResponse({
+        entity: {
+          ...billingEntity,
+          name: payload.name ?? billingEntity.name,
+          description: payload.description ?? billingEntity.description,
+          epistemic_kind: payload.epistemic_kind ?? billingEntity.epistemic_kind,
+          source_ids: [...billingEntity.source_ids, ...(payload.add_source_ids ?? [])],
+        },
+        outgoing_edges: [],
+        incoming_edges: [],
+        disputes: [],
+        linked_records: [],
+      })
+    }
     if (url.pathname.endsWith('/graph/entities/ent-svc-billing')) {
       return jsonResponse({
         entity: billingEntity,
@@ -48,6 +64,33 @@ test('dependencies tab renders catalog, impact with disputes, opens record/sourc
         disputes: [],
         linked_records: [],
       })
+    }
+    if (url.pathname.endsWith('/graph/edges/edge-02/transitions') && init?.method === 'POST') {
+      const payload = JSON.parse(String(init.body ?? '{}'))
+      return jsonResponse(
+        {
+          status: payload.explicit_substitution ? 'edge_superseded' : 'dispute_recorded',
+          previous_edge_id: 'edge-02',
+          new_edge: payload.explicit_substitution
+            ? {
+                id: 'edge-03',
+                wiki_id: wiki.id,
+                source_entity_id: 'ent-svc-billing',
+                target_entity_id: payload.new_target_entity_id ?? 'ent-sap-odata',
+                relation_type: 'integrates_with',
+                rationale: payload.rationale,
+                epistemic_kind: payload.epistemic_kind,
+                state: 'active',
+                superseded_by_edge_id: null,
+                source_ids: payload.source_ids,
+                created_at: '2026-12-09T00:00:00Z',
+                updated_at: '2026-12-09T00:00:00Z',
+              }
+            : null,
+          dispute: null,
+        },
+        201,
+      )
     }
     if (url.pathname.endsWith('/graph/entities/ent-svc-billing/impact')) {
       return jsonResponse({
@@ -194,6 +237,24 @@ test('dependencies tab renders catalog, impact with disputes, opens record/sourc
     const disputeBox = wrapper.get('div[aria-label="Open dependency disputes"]')
     expect(disputeBox.text()).toContain('src-arch-1')
     expect(disputeBox.text()).toContain('src-audit-2')
+
+    // 2b. Update selected entity metadata in place (PATCH /graph/entities/{id})
+    const editForm = wrapper.get('form[name=update-tech-entity]')
+    await editForm.get('input[name=edit-name]').setValue('Electronic Billing API v2')
+    await editForm.get('input[name=edit-add-sources]').setValue('src-audit-2')
+    await editForm.trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('p[role=status]').text()).toContain('Entity Electronic Billing API v2 updated.')
+
+    // 2c. Execute explicit substitution on edge-02 (POST /graph/edges/{id}/transitions)
+    const transitionForm = wrapper.get('form[name=transition-tech-edge]')
+    await transitionForm.get('select[name=transition-mode]').setValue('substitute')
+    await transitionForm.get('input[name=transition-target-id]').setValue('ent-sap-odata')
+    await transitionForm.get('input[name=transition-sources]').setValue('src-audit-2')
+    await transitionForm.get('input[name=transition-rationale]').setValue('Approved SAP OData v2 cutover')
+    await transitionForm.trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('p[role=status]').text()).toContain('Dependency edge edge-02 superseded.')
 
     // 3. Hybrid context enabled path
     const hybridForm = wrapper.get('form[name=hybrid-context-form]')

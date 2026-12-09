@@ -117,6 +117,35 @@ CREATE INDEX tech_edges_downstream_idx
 CREATE INDEX tech_edges_upstream_idx
     ON tech_dependency_edges(wiki_id, target_entity_id, state);
 
+CREATE FUNCTION validate_tech_edge_scope() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    src_company TEXT;
+    dst_company TEXT;
+    src_client TEXT;
+    dst_client TEXT;
+BEGIN
+    SELECT company_id, client_id INTO src_company, src_client
+    FROM tech_entities
+    WHERE wiki_id = NEW.wiki_id AND id = NEW.source_entity_id;
+
+    SELECT company_id, client_id INTO dst_company, dst_client
+    FROM tech_entities
+    WHERE wiki_id = NEW.wiki_id AND id = NEW.target_entity_id;
+
+    IF src_company IS NOT NULL AND dst_company IS NOT NULL AND src_company <> dst_company THEN
+        RAISE EXCEPTION 'tech dependency edge cannot link different company compartments' USING ERRCODE = '23514';
+    END IF;
+    IF src_client IS NOT NULL AND dst_client IS NOT NULL AND src_client <> dst_client THEN
+        RAISE EXCEPTION 'tech dependency edge cannot link different clients' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER tech_dependency_edges_scope_check
+    BEFORE INSERT OR UPDATE OF wiki_id, source_entity_id, target_entity_id ON tech_dependency_edges
+    FOR EACH ROW EXECUTE FUNCTION validate_tech_edge_scope();
+
 CREATE TABLE tech_dependency_edge_sources (
     edge_id TEXT NOT NULL REFERENCES tech_dependency_edges(id),
     source_id TEXT NOT NULL REFERENCES original_sources(id),

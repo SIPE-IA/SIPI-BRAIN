@@ -198,62 +198,109 @@ async fn fetch_linked_seed_entities_on(
     Ok(ids)
 }
 
+/// Merges direct semantic hits and graph-expanded linked records using the deterministic
+/// 70 % semantic / 30 % graph-expansion mixed quota (FR-009, `hybrid-context-quota.txt`):
+/// - For `limit >= 3`, reserves `max(1, floor(limit * 30 / 100))` slots for distinct
+///   `origin: "graph_expansion"` records and `limit - graph_quota` for `origin: "semantic"`.
+/// - For `limit < 3`, reserves `0` slots for graph expansion (semantic first).
+/// - Surplus slots from either bucket are redistributed to the other bucket so up to `limit`
+///   unique records are returned, with semantic hits first (cosine order) followed by graph
+///   expansion hits (`hop_distance ASC, record_id COLLATE "C" ASC`).
 fn merge_hybrid_records(
     semantic_hits: Vec<HybridRecordHit>,
     graph_links: Vec<crate::tech_graph::ImpactLinkedRecord>,
     limit: usize,
 ) -> Vec<HybridRecordHit> {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut out: Vec<HybridRecordHit> = Vec::with_capacity(limit);
+    if limit == 0 {
+        return Vec::new();
+    }
 
+    // Step 1: Deduplicate semantic hits preserving exact cosine order.
+    let mut sem_seen: HashSet<String> = HashSet::new();
+    let mut dedup_sem: Vec<HybridRecordHit> = Vec::with_capacity(semantic_hits.len());
     for hit in semantic_hits {
-        if out.len() >= limit {
+        if sem_seen.insert(hit.record_id.clone()) {
+            dedup_sem.push(hit);
+        }
+    }
+
+    // Step 2: Deduplicate graph-expanded links keeping minimal hop_distance, ordered deterministically.
+    let mut best_graph: HashMap<String, HybridRecordHit> = HashMap::new();
+    for link in graph_links {
+        let candidate = HybridRecordHit {
+            record_id: link.record_id.clone(),
+            revision_id: link.revision_id,
+            title: link.title,
+            origin: "graph_expansion".to_owned(),
+            hop_distance: link.hop_distance,
+            source_ids: link.source_ids,
+        };
+        match best_graph.get(&link.record_id) {
+            Some(existing) if existing.hop_distance <= candidate.hop_distance => {}
+            _ => {
+                best_graph.insert(link.record_id, candidate);
+            }
+        }
+    }
+    let mut dedup_graph: Vec<HybridRecordHit> = best_graph.into_values().collect();
+    dedup_graph.sort_by(|a, b| {
+        a.hop_distance
+            .cmp(&b.hop_distance)
+            .then_with(|| a.record_id.cmp(&b.record_id))
+    });
+
+    // Step 3: Compute mixed quota (floor(limit * 30 / 100), minimum 1 when limit >= 3).
+    let graph_quota = if limit < 3 {
+        0
+    } else {
+        ((limit * 30) / 100).max(1)
+    };
+    let semantic_quota = limit.saturating_sub(graph_quota);
+
+    let mut chosen_sem: Vec<HybridRecordHit> = Vec::with_capacity(limit);
+    let mut chosen_graph: Vec<HybridRecordHit> = Vec::with_capacity(limit);
+    let mut selected_ids: HashSet<String> = HashSet::new();
+
+    // Primary semantic allocation (up to 70 %).
+    for hit in &dedup_sem {
+        if chosen_sem.len() >= semantic_quota {
             break;
         }
-        if seen.insert(hit.record_id.clone()) {
-            out.push(hit);
+        if selected_ids.insert(hit.record_id.clone()) {
+            chosen_sem.push(hit.clone());
         }
     }
 
-    if out.len() < limit {
-        // Deduplicate graph-expanded records keeping smallest hop_distance.
-        let mut best_graph: HashMap<String, HybridRecordHit> = HashMap::new();
-        for link in graph_links {
-            if seen.contains(&link.record_id) {
-                continue;
-            }
-            let candidate = HybridRecordHit {
-                record_id: link.record_id.clone(),
-                revision_id: link.revision_id,
-                title: link.title,
-                origin: "graph_expansion".to_owned(),
-                hop_distance: link.hop_distance,
-                source_ids: link.source_ids,
-            };
-            match best_graph.get(&link.record_id) {
-                Some(existing) if existing.hop_distance <= candidate.hop_distance => {}
-                _ => {
-                    best_graph.insert(link.record_id, candidate);
-                }
-            }
+    // Primary graph-expansion allocation (up to 30 %, excluding already selected semantic hits).
+    for hit in &dedup_graph {
+        if chosen_graph.len() >= graph_quota {
+            break;
         }
-        let mut expanded: Vec<HybridRecordHit> = best_graph.into_values().collect();
-        expanded.sort_by(|a, b| {
-            a.hop_distance
-                .cmp(&b.hop_distance)
-                .then_with(|| a.record_id.cmp(&b.record_id))
-        });
-        for hit in expanded {
-            if out.len() >= limit {
-                break;
-            }
-            if seen.insert(hit.record_id.clone()) {
-                out.push(hit);
-            }
+        if selected_ids.insert(hit.record_id.clone()) {
+            chosen_graph.push(hit.clone());
         }
     }
 
-    out
+    // Surplus redistribution: fill remaining slots from unused semantic hits first, then graph hits.
+    for hit in dedup_sem {
+        if chosen_sem.len() + chosen_graph.len() >= limit {
+            break;
+        }
+        if selected_ids.insert(hit.record_id.clone()) {
+            chosen_sem.push(hit);
+        }
+    }
+    for hit in dedup_graph {
+        if chosen_sem.len() + chosen_graph.len() >= limit {
+            break;
+        }
+        if selected_ids.insert(hit.record_id.clone()) {
+            chosen_graph.push(hit);
+        }
+    }
+
+    chosen_sem.extend(chosen_graph);
+    chosen_sem
 }
 
 pub async fn web_hybrid_context(

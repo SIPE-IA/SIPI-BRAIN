@@ -172,6 +172,17 @@ pub struct CreateEntityInput {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct UpdateEntityInput {
+    pub submission_id: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub epistemic_kind: Option<EpistemicKind>,
+    #[serde(default)]
+    pub add_source_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RetireEntityInput {
     pub submission_id: String,
     pub reason: String,
@@ -561,6 +572,50 @@ async fn record_submission(
     .execute(conn)
     .await
     .map_err(map_write_sql_err)?;
+    Ok(())
+}
+
+async fn record_graph_event(
+    conn: &mut PgConnection,
+    wiki_id: &str,
+    actor_id: &str,
+    action: &str,
+    reference_id: &str,
+    now: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "INSERT INTO wiki_events (id, wiki_id, actor_id, action, reference_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(wiki_id)
+    .bind(actor_id)
+    .bind(action)
+    .bind(reference_id)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Enforces FR-002 endpoint scope compatibility within the same wiki:
+/// - Shared (`company_id = None`) <-> company (`company_id = Some(X)`) is permitted.
+/// - Company A <-> Company B (two different non-null companies) is strictly rejected.
+/// - Client A <-> Client B (two different non-null clients) is strictly rejected.
+fn ensure_edge_endpoints_compatible(
+    src: &TechEntitySummary,
+    dst: &TechEntitySummary,
+) -> Result<(), ApiError> {
+    if let (Some(a), Some(b)) = (src.company_id.as_deref(), dst.company_id.as_deref()) {
+        if a != b {
+            return Err(ApiError(ErrorCode::InvalidInput));
+        }
+    }
+    if let (Some(a), Some(b)) = (src.client_id.as_deref(), dst.client_id.as_deref()) {
+        if a != b {
+            return Err(ApiError(ErrorCode::InvalidInput));
+        }
+    }
     Ok(())
 }
 
@@ -1331,6 +1386,164 @@ pub async fn web_create_entity(
             )
             .await?;
 
+            record_graph_event(
+                conn,
+                &wiki_id,
+                &user_id,
+                "graph_entity_created",
+                &entity_id,
+                &now,
+            )
+            .await?;
+
+            let now_unix = time::OffsetDateTime::now_utc().unix_timestamp();
+            fetch_web_entity_detail_on(conn, &user_id, &wiki_id, &entity_id, now_unix).await
+        })
+    })
+    .await
+}
+
+pub async fn web_update_entity(
+    pool: &PgPool,
+    user: &User,
+    wiki_id: &str,
+    entity_id: &str,
+    input: UpdateEntityInput,
+) -> Result<TechEntityDetail, ApiError> {
+    let submission_id = parse_submission_uuid(&input.submission_id)?;
+    let next_name = match input.name {
+        Some(raw) => Some(validate_non_empty_text(&raw, 200)?),
+        None => None,
+    };
+    let next_description = match input.description {
+        Some(raw) => Some(validate_optional_text(&raw, 2000)?),
+        None => None,
+    };
+    if !input.add_source_ids.is_empty() {
+        validate_source_list(&input.add_source_ids)?;
+    }
+    if next_name.is_none()
+        && next_description.is_none()
+        && input.epistemic_kind.is_none()
+        && input.add_source_ids.is_empty()
+    {
+        return Err(ApiError(ErrorCode::InvalidInput));
+    }
+
+    let payload_hash = payload_fingerprint((
+        "web_update_entity",
+        wiki_id,
+        entity_id,
+        &next_name,
+        &next_description,
+        &input.epistemic_kind,
+        &input.add_source_ids,
+    ))?;
+
+    let user_id = user.id.clone();
+    let wiki_id_owned = wiki_id.to_owned();
+    let entity_id_owned = entity_id.to_owned();
+    let next_epistemic = input.epistemic_kind;
+    let add_source_ids = input.add_source_ids;
+
+    db::write(pool, move |conn| {
+        let user_id = user_id.clone();
+        let wiki_id = wiki_id_owned.clone();
+        let entity_id = entity_id_owned.clone();
+        let submission_id = submission_id.clone();
+        let payload_hash = payload_hash.clone();
+        let next_name = next_name.clone();
+        let next_description = next_description.clone();
+        let next_epistemic = next_epistemic.clone();
+        let add_source_ids = add_source_ids.clone();
+        Box::pin(async move {
+            access::wiki_access_on(conn, &user_id, &wiki_id, true).await?;
+            let existing = fetch_entity_summary_on(conn, &wiki_id, &entity_id)
+                .await?
+                .ok_or(ApiError(ErrorCode::NotFound))?;
+            require_user_company_access(
+                conn,
+                &user_id,
+                &wiki_id,
+                existing.company_id.as_deref(),
+                existing.project_id.as_deref(),
+                CompanyAction::Write,
+                true,
+            )
+            .await?;
+
+            if let Some(target_id) =
+                check_submission(conn, &user_id, "update_entity", &submission_id, &payload_hash)
+                    .await?
+            {
+                let now_unix = time::OffsetDateTime::now_utc().unix_timestamp();
+                return fetch_web_entity_detail_on(conn, &user_id, &wiki_id, &target_id, now_unix)
+                    .await;
+            }
+
+            if existing.state != "active" {
+                return Err(ApiError(ErrorCode::ConflictChanged));
+            }
+            if !add_source_ids.is_empty() {
+                verify_wiki_sources(conn, &wiki_id, &add_source_ids).await?;
+            }
+
+            let final_name = next_name.unwrap_or(existing.name);
+            let final_description = next_description.unwrap_or(existing.description);
+            let final_epistemic = next_epistemic.unwrap_or(existing.epistemic_kind);
+            let now = db::now();
+
+            sqlx::query(
+                "UPDATE tech_entities
+                 SET name = $1, description = $2, epistemic_kind = $3,
+                     author_id = $4, updated_at = $5
+                 WHERE wiki_id = $6 AND id = $7",
+            )
+            .bind(&final_name)
+            .bind(&final_description)
+            .bind(epistemic_as_str(&final_epistemic))
+            .bind(&user_id)
+            .bind(&now)
+            .bind(&wiki_id)
+            .bind(&entity_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(map_write_sql_err)?;
+
+            for src_id in &add_source_ids {
+                sqlx::query(
+                    "INSERT INTO tech_entity_sources (entity_id, source_id)
+                     VALUES ($1, $2)
+                     ON CONFLICT (entity_id, source_id) DO NOTHING",
+                )
+                .bind(&entity_id)
+                .bind(src_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(map_write_sql_err)?;
+            }
+
+            record_submission(
+                conn,
+                &user_id,
+                "update_entity",
+                &submission_id,
+                &payload_hash,
+                &entity_id,
+                &now,
+            )
+            .await?;
+
+            record_graph_event(
+                conn,
+                &wiki_id,
+                &user_id,
+                "graph_entity_updated",
+                &entity_id,
+                &now,
+            )
+            .await?;
+
             let now_unix = time::OffsetDateTime::now_utc().unix_timestamp();
             fetch_web_entity_detail_on(conn, &user_id, &wiki_id, &entity_id, now_unix).await
         })
@@ -1406,6 +1619,16 @@ pub async fn web_retire_entity(
                 "retire_entity",
                 &submission_id,
                 &payload_hash,
+                &entity_id,
+                &now,
+            )
+            .await?;
+
+            record_graph_event(
+                conn,
+                &wiki_id,
+                &user_id,
+                "graph_entity_retired",
                 &entity_id,
                 &now,
             )
@@ -1502,6 +1725,7 @@ pub async fn web_create_edge(
             if src_entity.state != "active" || dst_entity.state != "active" {
                 return Err(ApiError(ErrorCode::ConflictChanged));
             }
+            ensure_edge_endpoints_compatible(&src_entity, &dst_entity)?;
             verify_wiki_sources(conn, &wiki_id, &source_ids).await?;
 
             let edge_id = format!("edge-{}", uuid::Uuid::new_v4());
@@ -1543,6 +1767,16 @@ pub async fn web_create_edge(
                 "create_edge",
                 &submission_id,
                 &payload_hash,
+                &edge_id,
+                &now,
+            )
+            .await?;
+
+            record_graph_event(
+                conn,
+                &wiki_id,
+                &user_id,
+                "graph_edge_created",
                 &edge_id,
                 &now,
             )
@@ -1702,6 +1936,7 @@ pub async fn web_transition_edge(
                 if src_entity.state != "active" || new_dst_entity.state != "active" {
                     return Err(ApiError(ErrorCode::ConflictChanged));
                 }
+                ensure_edge_endpoints_compatible(&src_entity, &new_dst_entity)?;
 
                 // Mark old edge superseded first so partial unique index on active edges allows replacement.
                 sqlx::query(
@@ -1783,6 +2018,16 @@ pub async fn web_transition_edge(
                 )
                 .await?;
 
+                record_graph_event(
+                    conn,
+                    &wiki_id,
+                    &user_id,
+                    "graph_edge_superseded",
+                    &new_edge_id,
+                    &now,
+                )
+                .await?;
+
                 let new_edge = fetch_edge_view_on(conn, &wiki_id, &new_edge_id).await?;
                 Ok(EdgeTransitionOutcome {
                     status: "edge_superseded".to_owned(),
@@ -1808,6 +2053,7 @@ pub async fn web_transition_edge(
                         true,
                     )
                     .await?;
+                    ensure_edge_endpoints_compatible(&src_entity, &proposed)?;
                 }
                 let dispute_id = format!("disp-{}", uuid::Uuid::new_v4());
                 let original_json = serde_json::to_string(&old_edge.source_ids)
@@ -1842,6 +2088,16 @@ pub async fn web_transition_edge(
                     op,
                     &submission_id,
                     &payload_hash,
+                    &dispute_id,
+                    &now,
+                )
+                .await?;
+
+                record_graph_event(
+                    conn,
+                    &wiki_id,
+                    &user_id,
+                    "graph_edge_disputed",
                     &dispute_id,
                     &now,
                 )
@@ -1964,6 +2220,16 @@ pub async fn web_link_record(
                 "link_record",
                 &submission_id,
                 &payload_hash,
+                &target_key,
+                &now,
+            )
+            .await?;
+
+            record_graph_event(
+                conn,
+                &wiki_id,
+                &user_id,
+                "graph_link_created",
                 &target_key,
                 &now,
             )
@@ -2799,6 +3065,16 @@ pub async fn agent_create_entity(
             )
             .await?;
 
+            record_graph_event(
+                conn,
+                &wiki_id,
+                &author_id,
+                "graph_entity_created",
+                &entity_id,
+                &now,
+            )
+            .await?;
+
             fetch_agent_entity_detail_on(conn, &wiki_id, &client_id, &project_id, &entity_id).await
         })
     })
@@ -2937,6 +3213,16 @@ pub async fn agent_create_edge(
             )
             .await?;
 
+            record_graph_event(
+                conn,
+                &wiki_id,
+                &author_id,
+                "graph_edge_created",
+                &edge_id,
+                &now,
+            )
+            .await?;
+
             fetch_edge_view_on(conn, &wiki_id, &edge_id)
                 .await?
                 .ok_or(ApiError(ErrorCode::InternalError))
@@ -3050,6 +3336,16 @@ pub async fn agent_link_record(
                 "link_record",
                 &submission_id,
                 &payload_hash,
+                &target_key,
+                &now,
+            )
+            .await?;
+
+            record_graph_event(
+                conn,
+                &wiki_id,
+                &author_id,
+                "graph_link_created",
                 &target_key,
                 &now,
             )

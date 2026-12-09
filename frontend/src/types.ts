@@ -503,6 +503,14 @@ export interface CreateTechEntityInput {
   source_ids: string[]
 }
 
+export interface UpdateTechEntityInput {
+  submission_id: string
+  name?: string
+  description?: string
+  epistemic_kind?: EpistemicKind
+  add_source_ids?: string[]
+}
+
 export interface CreateTechEdgeInput {
   submission_id: string
   source_entity_id: string
@@ -511,6 +519,22 @@ export interface CreateTechEdgeInput {
   rationale: string
   epistemic_kind: EpistemicKind
   source_ids: string[]
+}
+
+export interface TransitionTechEdgeInput {
+  submission_id: string
+  explicit_substitution: boolean
+  new_target_entity_id: string | null
+  rationale: string
+  epistemic_kind: 'verified_fact' | 'decision'
+  source_ids: string[]
+}
+
+export interface EdgeTransitionOutcome {
+  status: 'edge_superseded' | 'dispute_recorded'
+  previous_edge_id: string
+  new_edge: DependencyEdgeView | null
+  dispute: DependencyDisputeView | null
 }
 
 export interface CreateTechLinkInput {

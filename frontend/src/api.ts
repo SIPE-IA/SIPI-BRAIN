@@ -10,8 +10,9 @@ import type {
   RecordDetail, RecordInput, RecordLink, RecordQuery, RecordSummary, ResolutionInput,
   SecretCreated, SemanticSearchResponse, SessionState, Source, SourceInput,
   CreateTechEdgeInput, CreateTechEntityInput, CreateTechLinkInput, DependencyEdgeView,
-  EntityKnowledgeLinkView, HybridContextInput, HybridContextResponse, ImpactAnalysisResponse,
-  TechEntityDetail, TechEntitySummary, TechEntityType, TechImpactDirection,
+  EdgeTransitionOutcome, EntityKnowledgeLinkView, HybridContextInput, HybridContextResponse,
+  ImpactAnalysisResponse, TechEntityDetail, TechEntitySummary, TechEntityType,
+  TechImpactDirection, TransitionTechEdgeInput, UpdateTechEntityInput,
   Wiki, WikiEvent, WikiMaintenance,
   WikiActivitySummary, WikiAdminIndex, WikiAdminItem, WikiCreateInput,
 } from './types'
@@ -331,8 +332,34 @@ export class ApiClient {
     return this.request(`/wikis/${encodeURIComponent(wikiId)}/graph/entities`, input)
   }
 
+  updateGraphEntity(
+    wikiId: string,
+    entityId: string,
+    input: UpdateTechEntityInput,
+  ): Promise<TechEntityDetail> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/graph/entities/${encodeURIComponent(entityId)}`,
+      input,
+      200,
+      'PATCH',
+    )
+  }
+
   createGraphEdge(wikiId: string, input: CreateTechEdgeInput): Promise<DependencyEdgeView> {
     return this.request(`/wikis/${encodeURIComponent(wikiId)}/graph/edges`, input)
+  }
+
+  transitionGraphEdge(
+    wikiId: string,
+    edgeId: string,
+    input: TransitionTechEdgeInput,
+  ): Promise<EdgeTransitionOutcome> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/graph/edges/${encodeURIComponent(edgeId)}/transitions`,
+      input,
+      201,
+      'POST',
+    )
   }
 
   createGraphLink(wikiId: string, input: CreateTechLinkInput): Promise<EntityKnowledgeLinkView> {

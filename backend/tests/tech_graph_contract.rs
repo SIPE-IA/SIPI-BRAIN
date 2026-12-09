@@ -403,7 +403,240 @@ async fn web_graph_crud_idempotency_transitions_disputes_and_isolation() {
     assert_eq!(comp_ent.status, 201);
     let comp_ent_id = comp_ent.body["entity"]["id"].as_str().unwrap().to_owned();
 
-    // Revoke read permission -> immediate 404 on detail & absent from list.
+    // Revoke read permission -> immediate 404 on detail, absent from list, AND omitted from /events!
+    let events_with_perm = client.get("/api/wikis/insight/events").await;
+    assert_eq!(events_with_perm.status, 200);
+    let ev_items = events_with_perm.body["items"].as_array().unwrap();
+    assert!(
+        ev_items
+            .iter()
+            .any(|ev| ev["action"] == "graph_entity_created" && ev["reference_id"] == comp_ent_id),
+        "authorized user should see comp-alfa entity creation event"
+    );
+    for expected_action in [
+        "graph_entity_created",
+        "graph_entity_retired",
+        "graph_edge_created",
+        "graph_edge_disputed",
+        "graph_edge_superseded",
+        "graph_link_created",
+    ] {
+        assert!(
+            ev_items.iter().any(|ev| ev["action"] == expected_action),
+            "expected chronological wiki_event {expected_action}"
+        );
+    }
+
+    // T022: PATCH entity metadata in-place (preserves id, canonical_key, and existing sources; idempotent).
+    let patch_sub = uuid::Uuid::new_v4().to_string();
+    let patch_payload = json!({
+        "submission_id": patch_sub,
+        "name": "Electronic Billing API v2",
+        "description": "Updated IVA billing gateway description",
+        "epistemic_kind": "decision",
+        "add_source_ids": [src4_id]
+    });
+    let patched = client
+        .patch(
+            &format!("/api/wikis/insight/graph/entities/{svc_id}"),
+            patch_payload.clone(),
+        )
+        .await;
+    assert_eq!(patched.status, 200);
+    assert_eq!(patched.body["entity"]["id"], svc_id);
+    assert_eq!(patched.body["entity"]["canonical_key"], "svc/billing-api");
+    assert_eq!(patched.body["entity"]["name"], "Electronic Billing API v2");
+    assert_eq!(patched.body["entity"]["epistemic_kind"], "decision");
+    let patched_sources: Vec<&str> = patched.body["entity"]["source_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect();
+    assert!(patched_sources.contains(&src1_id.as_str()), "original source must be preserved");
+    assert!(patched_sources.contains(&src4_id.as_str()), "new source must be appended");
+
+    // Idempotent replay of PATCH succeeds; mutated payload with same submission_id -> 409.
+    let patch_replay = client
+        .patch(
+            &format!("/api/wikis/insight/graph/entities/{svc_id}"),
+            patch_payload,
+        )
+        .await;
+    assert_eq!(patch_replay.status, 200);
+    let patch_conflict = client
+        .patch(
+            &format!("/api/wikis/insight/graph/entities/{svc_id}"),
+            json!({"submission_id": patch_sub, "name": "Different Name"}),
+        )
+        .await;
+    assert_eq!(patch_conflict.status, 409);
+    assert_eq!(patch_conflict.body["code"], "idempotency_conflict");
+
+    // Empty PATCH and PATCH on retired entity must fail cleanly.
+    let empty_patch = client
+        .patch(
+            &format!("/api/wikis/insight/graph/entities/{svc_id}"),
+            json!({"submission_id": uuid::Uuid::new_v4().to_string()}),
+        )
+        .await;
+    assert_eq!(empty_patch.status, 400);
+    let retired_patch = client
+        .patch(
+            &format!("/api/wikis/insight/graph/entities/{repo_id}"),
+            json!({"submission_id": uuid::Uuid::new_v4().to_string(), "name": "Cannot update retired"}),
+        )
+        .await;
+    assert_eq!(retired_patch.status, 409);
+
+    let events_after_patch = client.get("/api/wikis/insight/events").await;
+    assert!(
+        events_after_patch.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|ev| ev["action"] == "graph_entity_updated" && ev["reference_id"] == svc_id)
+    );
+
+    // T023: Shared (company_id = null) <-> company (comp-alfa) edge SUCCEEDS,
+    // while company-A (comp-alfa) <-> company-B (comp-beta) and cross-client edges FAIL CLOSED.
+    let team_id = created_ids["team/fiscal-core"].clone();
+    let shared_to_comp = client
+        .post(
+            "/api/wikis/insight/graph/edges",
+            json!({
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "source_entity_id": comp_ent_id,
+                "target_entity_id": team_id,
+                "relation_type": "owned_by",
+                "rationale": "Shared team owns comp-alfa ERP service",
+                "epistemic_kind": "verified_fact",
+                "source_ids": [src1_id]
+            }),
+        )
+        .await;
+    assert_eq!(shared_to_comp.status, 201);
+    let shared_comp_edge_id = shared_to_comp.body["id"].as_str().unwrap().to_owned();
+
+    // Seed second company compartment `comp-beta` with write/read grants for user `one` + two clients.
+    sqlx::raw_sql(
+        "INSERT INTO company_compartments(id, wiki_id, company_id, display_name, created_at)
+             VALUES ('cc-g2', 'insight', 'comp-beta', 'Compania Beta', '2026-12-01T00:00:00Z');
+         INSERT INTO company_permissions(id, subject_kind, subject_id, wiki_id, company_id, action, granted_by, granted_at)
+             VALUES ('cp-w2', 'user', 'one', 'insight', 'comp-beta', 'write', 'admin', 1796083200),
+                    ('cp-r2', 'user', 'one', 'insight', 'comp-beta', 'read', 'admin', 1796083200);
+         INSERT INTO clients(id, display_name) VALUES ('cli-1', 'Client One'), ('cli-2', 'Client Two');",
+    )
+    .execute(&client.pool)
+    .await
+    .unwrap();
+
+    let comp_beta = client
+        .post(
+            "/api/wikis/insight/graph/entities",
+            json!({
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "entity_type": "service",
+                "canonical_key": "svc/comp-beta",
+                "name": "Beta ERP",
+                "description": "Restricted to comp-beta",
+                "client_id": null,
+                "project_id": null,
+                "company_id": "comp-beta",
+                "epistemic_kind": "verified_fact",
+                "source_ids": [src1_id]
+            }),
+        )
+        .await;
+    assert_eq!(comp_beta.status, 201);
+    let comp_beta_id = comp_beta.body["entity"]["id"].as_str().unwrap().to_owned();
+
+    // Cross-company edge MUST be rejected (400) even when user holds write on both compartments.
+    let cross_company_edge = client
+        .post(
+            "/api/wikis/insight/graph/edges",
+            json!({
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "source_entity_id": comp_ent_id,
+                "target_entity_id": comp_beta_id,
+                "relation_type": "depends_on",
+                "rationale": "Forbidden cross-company edge",
+                "epistemic_kind": "verified_fact",
+                "source_ids": [src1_id]
+            }),
+        )
+        .await;
+    assert_eq!(cross_company_edge.status, 400);
+
+    // Direct SQL insert across comp-alfa <-> comp-beta MUST also be blocked by DB trigger (23514).
+    let raw_trigger_err = sqlx::query(
+        "INSERT INTO tech_dependency_edges
+         (id, wiki_id, source_entity_id, target_entity_id, relation_type, rationale,
+          epistemic_kind, state, superseded_by_edge_id, author_id, created_at, updated_at)
+         VALUES ('edge-bad-trigger','insight',$1,$2,'depends_on','Trigger check','verified_fact','active',NULL,'one','2026-12-09','2026-12-09')",
+    )
+    .bind(&comp_ent_id)
+    .bind(&comp_beta_id)
+    .execute(&client.pool)
+    .await
+    .unwrap_err();
+    assert!(raw_trigger_err.to_string().contains("different company compartments"));
+
+    // Cross-client edge MUST also be rejected (400).
+    let cli1_ent = client
+        .post(
+            "/api/wikis/insight/graph/entities",
+            json!({
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "entity_type": "service",
+                "canonical_key": "svc/cli-1",
+                "name": "Client 1 Service",
+                "description": "",
+                "client_id": "cli-1",
+                "project_id": null,
+                "company_id": null,
+                "epistemic_kind": "verified_fact",
+                "source_ids": [src1_id]
+            }),
+        )
+        .await;
+    assert_eq!(cli1_ent.status, 201);
+    let cli2_ent = client
+        .post(
+            "/api/wikis/insight/graph/entities",
+            json!({
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "entity_type": "service",
+                "canonical_key": "svc/cli-2",
+                "name": "Client 2 Service",
+                "description": "",
+                "client_id": "cli-2",
+                "project_id": null,
+                "company_id": null,
+                "epistemic_kind": "verified_fact",
+                "source_ids": [src1_id]
+            }),
+        )
+        .await;
+    assert_eq!(cli2_ent.status, 201);
+    let cross_client_edge = client
+        .post(
+            "/api/wikis/insight/graph/edges",
+            json!({
+                "submission_id": uuid::Uuid::new_v4().to_string(),
+                "source_entity_id": cli1_ent.body["entity"]["id"],
+                "target_entity_id": cli2_ent.body["entity"]["id"],
+                "relation_type": "depends_on",
+                "rationale": "Forbidden cross-client edge",
+                "epistemic_kind": "verified_fact",
+                "source_ids": [src1_id]
+            }),
+        )
+        .await;
+    assert_eq!(cross_client_edge.status, 400);
+
+    // Revoke comp-alfa read permission -> immediate 404 on detail, absent from list,
+    // AND comp-alfa entity + edge events disappear immediately from /events!
     sqlx::query("UPDATE company_permissions SET revoked_at = 1796169600 WHERE id = 'cp-r1'")
         .execute(&client.pool)
         .await
@@ -419,6 +652,15 @@ async fn web_graph_crud_idempotency_transitions_disputes_and_isolation() {
             .unwrap()
             .iter()
             .any(|e| e["id"] == comp_ent_id)
+    );
+    let events_after_revoke = client.get("/api/wikis/insight/events").await;
+    assert_eq!(events_after_revoke.status, 200);
+    let ev_after = events_after_revoke.body["items"].as_array().unwrap();
+    assert!(
+        !ev_after
+            .iter()
+            .any(|ev| ev["reference_id"] == comp_ent_id || ev["reference_id"] == shared_comp_edge_id),
+        "revoked company compartment graph events must not leak in /events"
     );
 }
 

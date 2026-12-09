@@ -9,7 +9,7 @@ use crate::{
         self, CreateEdgeInput, CreateEntityInput, CreateLinkInput, DependencyEdgeView,
         EdgeTransitionOutcome, EntityKnowledgeLinkView, ImpactAnalysisResponse, ImpactQuery,
         ListEntitiesQuery, RetireEntityInput, TechEntityDetail, TechEntitySummary,
-        TransitionEdgeInput,
+        TransitionEdgeInput, UpdateEntityInput,
     },
 };
 use axum::{
@@ -176,7 +176,7 @@ pub async fn application_with_nexus_exchange(
         )
         .route(
             "/wikis/{wiki_id}/graph/entities/{entity_id}",
-            get(graph_get_entity),
+            get(graph_get_entity).patch(graph_update_entity),
         )
         .route(
             "/wikis/{wiki_id}/graph/entities/{entity_id}/retire",
@@ -881,6 +881,19 @@ async fn graph_get_entity(
     let user = auth::require_user(&state.pool, &session).await?;
     Ok(Json(
         tech_graph::web_get_entity(&state.pool, &user, &wiki_id, &entity_id).await?,
+    ))
+}
+
+async fn graph_update_entity(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, entity_id)): RoutePath<(String, String)>,
+    payload: Result<Json<UpdateEntityInput>, JsonRejection>,
+) -> Result<Json<TechEntityDetail>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        tech_graph::web_update_entity(&state.pool, &user, &wiki_id, &entity_id, input(payload)?)
+            .await?,
     ))
 }
 

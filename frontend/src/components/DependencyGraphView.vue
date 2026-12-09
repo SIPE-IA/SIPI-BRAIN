@@ -101,6 +101,20 @@ const linkEntityId = ref('')
 const linkRecordId = ref('')
 const linkKind = ref<TechLinkKind>('documents')
 
+// In-place entity metadata update form (FR-001, FR-013)
+const editName = ref('')
+const editDesc = ref('')
+const editEpistemic = ref<EpistemicKind>('verified_fact')
+const editAddSources = ref('')
+
+// Edge dispute / explicit substitution form (FR-005, FR-013)
+const transitionEdgeId = ref('')
+const transitionExplicit = ref(false)
+const transitionNewTarget = ref('')
+const transitionRationale = ref('')
+const transitionEpistemic = ref<'verified_fact' | 'decision'>('decision')
+const transitionSources = ref('')
+
 async function loadEntities() {
   catalogState.value = 'loading'
   catalogError.value = ''
@@ -137,6 +151,13 @@ async function inspectEntity(entityId: string) {
     ])
     entityDetail.value = detail
     impact.value = impactRes
+    editName.value = detail.entity.name
+    editDesc.value = detail.entity.description
+    editEpistemic.value = detail.entity.epistemic_kind
+    editAddSources.value = ''
+    if (!transitionEdgeId.value && impactRes.edges.length > 0) {
+      transitionEdgeId.value = impactRes.edges[0]!.edge_id
+    }
   } catch (cause) {
     impactError.value = errorMessage(cause)
   } finally {
@@ -246,6 +267,68 @@ async function createLink() {
         await inspectEntity(selectedEntityId.value)
       } catch (refreshCause) {
         mutationError.value = `Saved; detail refresh failed. ${errorMessage(refreshCause)}`
+      }
+    }
+  } catch (cause) {
+    mutationError.value = errorMessage(cause)
+  } finally {
+    saveBusy.value = false
+  }
+}
+
+async function updateSelectedEntity() {
+  if (saveBusy.value || !selectedEntityId.value) return
+  saveBusy.value = true
+  notice.value = ''
+  mutationError.value = ''
+  try {
+    const addSources = parseSourceIds(editAddSources.value)
+    const updated = await props.api.updateGraphEntity(props.wikiId, selectedEntityId.value, {
+      submission_id: newSubmissionId(),
+      name: editName.value.trim(),
+      description: editDesc.value.trim(),
+      epistemic_kind: editEpistemic.value,
+      ...(addSources.length > 0 ? { add_source_ids: addSources } : {}),
+    })
+    entityDetail.value = updated
+    editAddSources.value = ''
+    notice.value = `Entity ${updated.entity.name} updated.`
+    try {
+      await loadEntities()
+    } catch (refreshCause) {
+      mutationError.value = `Saved; catalog refresh failed. ${errorMessage(refreshCause)}`
+    }
+  } catch (cause) {
+    mutationError.value = errorMessage(cause)
+  } finally {
+    saveBusy.value = false
+  }
+}
+
+async function submitEdgeTransition() {
+  if (saveBusy.value || !transitionEdgeId.value.trim()) return
+  saveBusy.value = true
+  notice.value = ''
+  mutationError.value = ''
+  try {
+    const outcome = await props.api.transitionGraphEdge(props.wikiId, transitionEdgeId.value.trim(), {
+      submission_id: newSubmissionId(),
+      explicit_substitution: transitionExplicit.value,
+      new_target_entity_id: transitionNewTarget.value.trim() || null,
+      rationale: transitionRationale.value.trim(),
+      epistemic_kind: transitionEpistemic.value,
+      source_ids: parseSourceIds(transitionSources.value),
+    })
+    notice.value =
+      outcome.status === 'edge_superseded'
+        ? `Dependency edge ${outcome.previous_edge_id} superseded.`
+        : `Dependency dispute recorded for edge ${outcome.previous_edge_id}.`
+    transitionRationale.value = ''
+    if (selectedEntityId.value) {
+      try {
+        await inspectEntity(selectedEntityId.value)
+      } catch (refreshCause) {
+        mutationError.value = `Saved; impact refresh failed. ${errorMessage(refreshCause)}`
       }
     }
   } catch (cause) {
@@ -477,6 +560,86 @@ onMounted(() => {
           </li>
         </ul>
       </div>
+
+      <form
+        v-if="entityDetail && entityDetail.entity.state === 'active'"
+        name="update-tech-entity"
+        @submit.prevent="updateSelectedEntity"
+      >
+        <h4>Update selected entity metadata</h4>
+        <div class="field-grid">
+          <label for="edit-entity-name">
+            Display name
+            <input id="edit-entity-name" v-model="editName" name="edit-name" required :disabled="saveBusy" />
+          </label>
+          <label for="edit-entity-epistemic">
+            Epistemic kind
+            <select id="edit-entity-epistemic" v-model="editEpistemic" name="edit-epistemic" :disabled="saveBusy">
+              <option value="verified_fact">verified_fact</option>
+              <option value="decision">decision</option>
+              <option value="assumption">assumption</option>
+            </select>
+          </label>
+          <label for="edit-entity-sources">
+            Additional source IDs (comma-separated, optional)
+            <input id="edit-entity-sources" v-model="editAddSources" name="edit-add-sources" placeholder="source-2" :disabled="saveBusy" />
+          </label>
+        </div>
+        <label for="edit-entity-desc">
+          Description
+          <textarea id="edit-entity-desc" v-model="editDesc" name="edit-description" rows="2" :disabled="saveBusy" />
+        </label>
+        <div class="actions">
+          <button type="submit" :disabled="saveBusy">Save entity changes</button>
+        </div>
+      </form>
+
+      <form name="transition-tech-edge" @submit.prevent="submitEdgeTransition">
+        <h4>Record dispute or supersede dependency edge</h4>
+        <div class="field-grid">
+          <label for="transition-edge-id">
+            Edge ID
+            <input id="transition-edge-id" v-model="transitionEdgeId" name="transition-edge-id" required :disabled="saveBusy" />
+          </label>
+          <label for="transition-mode">
+            Action
+            <select
+              id="transition-mode"
+              :value="transitionExplicit ? 'substitute' : 'dispute'"
+              name="transition-mode"
+              :disabled="saveBusy"
+              @change="transitionExplicit = ($event.target as HTMLSelectElement).value === 'substitute'"
+            >
+              <option value="dispute">Record open dispute (keep current edge active)</option>
+              <option value="substitute">Explicit substitution (supersede edge & resolve disputes)</option>
+            </select>
+          </label>
+          <label for="transition-target-id">
+            Proposed or replacement target entity ID (optional)
+            <input id="transition-target-id" v-model="transitionNewTarget" name="transition-target-id" :disabled="saveBusy" />
+          </label>
+          <label for="transition-epistemic">
+            Epistemic kind
+            <select id="transition-epistemic" v-model="transitionEpistemic" name="transition-epistemic" :disabled="saveBusy">
+              <option value="decision">decision</option>
+              <option value="verified_fact">verified_fact</option>
+            </select>
+          </label>
+          <label for="transition-sources">
+            Supporting source IDs (comma-separated)
+            <input id="transition-sources" v-model="transitionSources" name="transition-sources" required :disabled="saveBusy" />
+          </label>
+        </div>
+        <label for="transition-rationale">
+          Rationale / contradiction note
+          <input id="transition-rationale" v-model="transitionRationale" name="transition-rationale" required :disabled="saveBusy" />
+        </label>
+        <div class="actions">
+          <button type="submit" :disabled="saveBusy">
+            {{ transitionExplicit ? 'Supersede edge' : 'Record dispute' }}
+          </button>
+        </div>
+      </form>
     </section>
 
     <section aria-labelledby="hybrid-context-heading" :aria-busy="hybridBusy">

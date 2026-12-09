@@ -1440,11 +1440,129 @@ pub async fn events(
     wiki: &str,
 ) -> Result<Items<WikiEvent>, ApiError> {
     let mut tx = pool.begin().await?;
-    access::wiki_access_on(&mut tx, &user.id, wiki, false).await?;
-    let rows = sqlx::query("SELECT * FROM wiki_events WHERE wiki_id=$1 ORDER BY sequence")
-        .bind(wiki)
-        .fetch_all(&mut *tx)
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
         .await?;
+    access::wiki_access_on(&mut tx, &user.id, wiki, false).await?;
+    let now_unix = time::OffsetDateTime::now_utc().unix_timestamp();
+    let rows = sqlx::query(
+        "SELECT e.*
+         FROM wiki_events e
+         WHERE e.wiki_id = $1
+           AND (
+               e.action NOT LIKE 'graph_%'
+               OR (
+                   e.action IN ('graph_entity_created', 'graph_entity_updated', 'graph_entity_retired')
+                   AND EXISTS (
+                       SELECT 1 FROM tech_entities te
+                       WHERE te.wiki_id = e.wiki_id AND te.id = e.reference_id
+                         AND (
+                             te.company_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM company_permissions p
+                                 WHERE p.subject_kind = 'user' AND p.subject_id = $2
+                                   AND p.wiki_id = te.wiki_id AND p.company_id = te.company_id
+                                   AND p.action = 'read' AND p.revoked_at IS NULL
+                                   AND (p.expires_at IS NULL OR p.expires_at > $3)
+                                   AND (p.project_id IS NULL OR p.project_id = te.project_id)
+                             )
+                         )
+                   )
+               )
+               OR (
+                   e.action IN ('graph_edge_created', 'graph_edge_superseded')
+                   AND EXISTS (
+                       SELECT 1 FROM tech_dependency_edges ed
+                       JOIN tech_entities src ON src.wiki_id = ed.wiki_id AND src.id = ed.source_entity_id
+                       JOIN tech_entities dst ON dst.wiki_id = ed.wiki_id AND dst.id = ed.target_entity_id
+                       WHERE ed.wiki_id = e.wiki_id AND ed.id = e.reference_id
+                         AND (
+                             src.company_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM company_permissions p
+                                 WHERE p.subject_kind = 'user' AND p.subject_id = $2
+                                   AND p.wiki_id = src.wiki_id AND p.company_id = src.company_id
+                                   AND p.action = 'read' AND p.revoked_at IS NULL
+                                   AND (p.expires_at IS NULL OR p.expires_at > $3)
+                                   AND (p.project_id IS NULL OR p.project_id = src.project_id)
+                             )
+                         )
+                         AND (
+                             dst.company_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM company_permissions p
+                                 WHERE p.subject_kind = 'user' AND p.subject_id = $2
+                                   AND p.wiki_id = dst.wiki_id AND p.company_id = dst.company_id
+                                   AND p.action = 'read' AND p.revoked_at IS NULL
+                                   AND (p.expires_at IS NULL OR p.expires_at > $3)
+                                   AND (p.project_id IS NULL OR p.project_id = dst.project_id)
+                             )
+                         )
+                   )
+               )
+               OR (
+                   e.action = 'graph_edge_disputed'
+                   AND EXISTS (
+                       SELECT 1 FROM tech_dependency_disputes d
+                       JOIN tech_dependency_edges ed ON ed.wiki_id = d.wiki_id AND ed.id = d.edge_id
+                       JOIN tech_entities src ON src.wiki_id = ed.wiki_id AND src.id = ed.source_entity_id
+                       JOIN tech_entities dst ON dst.wiki_id = ed.wiki_id AND dst.id = ed.target_entity_id
+                       WHERE d.wiki_id = e.wiki_id AND d.id = e.reference_id
+                         AND (
+                             src.company_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM company_permissions p
+                                 WHERE p.subject_kind = 'user' AND p.subject_id = $2
+                                   AND p.wiki_id = src.wiki_id AND p.company_id = src.company_id
+                                   AND p.action = 'read' AND p.revoked_at IS NULL
+                                   AND (p.expires_at IS NULL OR p.expires_at > $3)
+                                   AND (p.project_id IS NULL OR p.project_id = src.project_id)
+                             )
+                         )
+                         AND (
+                             dst.company_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM company_permissions p
+                                 WHERE p.subject_kind = 'user' AND p.subject_id = $2
+                                   AND p.wiki_id = dst.wiki_id AND p.company_id = dst.company_id
+                                   AND p.action = 'read' AND p.revoked_at IS NULL
+                                   AND (p.expires_at IS NULL OR p.expires_at > $3)
+                                   AND (p.project_id IS NULL OR p.project_id = dst.project_id)
+                             )
+                         )
+                   )
+               )
+               OR (
+                   e.action = 'graph_link_created'
+                   AND EXISTS (
+                       SELECT 1 FROM tech_entities te
+                       JOIN records r ON r.wiki_id = e.wiki_id AND r.id = split_part(e.reference_id, ':', 2)
+                       WHERE te.wiki_id = e.wiki_id AND te.id = split_part(e.reference_id, ':', 1)
+                         AND (
+                             te.company_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM company_permissions p
+                                 WHERE p.subject_kind = 'user' AND p.subject_id = $2
+                                   AND p.wiki_id = te.wiki_id AND p.company_id = te.company_id
+                                   AND p.action = 'read' AND p.revoked_at IS NULL
+                                   AND (p.expires_at IS NULL OR p.expires_at > $3)
+                                   AND (p.project_id IS NULL OR p.project_id = te.project_id)
+                             )
+                         )
+                         AND (
+                             r.company_id IS NULL OR EXISTS (
+                                 SELECT 1 FROM company_permissions p
+                                 WHERE p.subject_kind = 'user' AND p.subject_id = $2
+                                   AND p.wiki_id = r.wiki_id AND p.company_id = r.company_id
+                                   AND p.action = 'read' AND p.revoked_at IS NULL
+                                   AND (p.expires_at IS NULL OR p.expires_at > $3)
+                                   AND (p.project_id IS NULL OR p.project_id = r.project_id)
+                             )
+                         )
+                   )
+               )
+           )
+         ORDER BY e.sequence",
+    )
+    .bind(wiki)
+    .bind(&user.id)
+    .bind(now_unix)
+    .fetch_all(&mut *tx)
+    .await?;
     let items = rows
         .iter()
         .map(|row| -> Result<_, ApiError> {
