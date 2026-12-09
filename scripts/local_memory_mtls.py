@@ -15,6 +15,11 @@ import subprocess
 CONTEXT = "/api/agent-memory/v1/context"
 RECORDS = "/api/agent-memory/v1/records"
 SEMANTIC_SEARCH = "/api/agent-memory/v1/semantic-search"
+HYBRID_CONTEXT = "/api/agent-memory/v1/hybrid-context"
+GRAPH_ENTITIES = "/api/agent-memory/v1/graph/entities"
+GRAPH_EDGES = "/api/agent-memory/v1/graph/edges"
+GRAPH_LINKS = "/api/agent-memory/v1/graph/links"
+GRAPH_IMPACT_RE = re.compile(r"^/api/agent-memory/v1/graph/entities/[A-Za-z0-9._:-]{1,128}/impact$")
 MAX_BODY = 128 * 1024
 MAX_RESPONSE = 2 * 1024 * 1024 + 256
 
@@ -99,11 +104,20 @@ class MemoryHandler(http.server.BaseHTTPRequestHandler):
             return self.reject(403, "unverified_client")
 
         path, sep, _ = self.path.partition("?")
-        if (self.command, path, sep) not in (
+        allowed_route = (self.command, path, sep) in (
             ("GET", CONTEXT, "?"),
             ("POST", RECORDS, ""),
             ("POST", SEMANTIC_SEARCH, ""),
-        ) or len(self.path) > 2048:
+            ("POST", HYBRID_CONTEXT, ""),
+            ("POST", GRAPH_ENTITIES, ""),
+            ("POST", GRAPH_EDGES, ""),
+            ("POST", GRAPH_LINKS, ""),
+        ) or (
+            self.command == "GET"
+            and sep == "?"
+            and GRAPH_IMPACT_RE.fullmatch(path) is not None
+        )
+        if not allowed_route or len(self.path) > 2048:
             return self.reject(404, "not_found")
 
         lengths = self.headers.get_all("Content-Length") or []

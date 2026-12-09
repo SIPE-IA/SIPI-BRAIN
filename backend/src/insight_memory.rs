@@ -82,15 +82,26 @@ pub(crate) fn router(pool: PgPool) -> Router {
 }
 
 /// Private router used exclusively by the mTLS -> stdio channel (`local_memory_stdio.rs`).
-/// Mounts `/semantic-search` ONLY on the private agent channel, never on the public HTTP router.
+/// Mounts `/semantic-search`, `/graph/*`, and `/hybrid-context` ONLY on the private agent channel,
+/// never on the public HTTP router.
 pub fn private_router_with_semantic(
     pool: PgPool,
     semantic: crate::semantic_search::SemanticRuntime,
 ) -> Router {
     let semantic_route = Router::new()
         .route("/semantic-search", post(agent_semantic_search_handler))
+        .route("/hybrid-context", post(agent_hybrid_context_handler))
         .with_state((pool.clone(), semantic));
-    router(pool).merge(semantic_route)
+    let graph_routes = Router::new()
+        .route("/graph/entities", post(agent_create_graph_entity_handler))
+        .route("/graph/edges", post(agent_create_graph_edge_handler))
+        .route("/graph/links", post(agent_create_graph_link_handler))
+        .route(
+            "/graph/entities/{entity_id}/impact",
+            get(agent_graph_impact_handler),
+        )
+        .with_state(pool.clone());
+    router(pool).merge(semantic_route).merge(graph_routes)
 }
 
 async fn agent_semantic_search_handler(
@@ -111,7 +122,109 @@ async fn agent_semantic_search_handler(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)))
 }
 
-fn validate_source_list(sources: &[String]) -> Result<(), ApiError> {
+async fn agent_hybrid_context_handler(
+    State((pool, runtime)): State<(PgPool, crate::semantic_search::SemanticRuntime)>,
+    agent: Option<Extension<VerifiedInsightAgent>>,
+    payload: Result<Json<crate::hybrid_context::AgentHybridContextInput>, JsonRejection>,
+) -> Result<
+    (
+        [(header::HeaderName, &'static str); 1],
+        Json<crate::hybrid_context::HybridContextResponse>,
+    ),
+    ApiError,
+> {
+    let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
+    let Json(input) = payload.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    let response =
+        crate::hybrid_context::agent_hybrid_context(&pool, &runtime, &agent.0, input).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)))
+}
+
+async fn agent_create_graph_entity_handler(
+    State(pool): State<PgPool>,
+    agent: Option<Extension<VerifiedInsightAgent>>,
+    payload: Result<Json<crate::tech_graph::AgentCreateEntityInput>, JsonRejection>,
+) -> Result<
+    (
+        StatusCode,
+        [(header::HeaderName, &'static str); 1],
+        Json<crate::tech_graph::TechEntityDetail>,
+    ),
+    ApiError,
+> {
+    let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
+    let Json(input) = payload.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    let detail = crate::tech_graph::agent_create_entity(&pool, &agent, input).await?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(detail),
+    ))
+}
+
+async fn agent_create_graph_edge_handler(
+    State(pool): State<PgPool>,
+    agent: Option<Extension<VerifiedInsightAgent>>,
+    payload: Result<Json<crate::tech_graph::AgentCreateEdgeInput>, JsonRejection>,
+) -> Result<
+    (
+        StatusCode,
+        [(header::HeaderName, &'static str); 1],
+        Json<crate::tech_graph::DependencyEdgeView>,
+    ),
+    ApiError,
+> {
+    let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
+    let Json(input) = payload.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    let edge = crate::tech_graph::agent_create_edge(&pool, &agent, input).await?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(edge),
+    ))
+}
+
+async fn agent_create_graph_link_handler(
+    State(pool): State<PgPool>,
+    agent: Option<Extension<VerifiedInsightAgent>>,
+    payload: Result<Json<crate::tech_graph::AgentCreateLinkInput>, JsonRejection>,
+) -> Result<
+    (
+        StatusCode,
+        [(header::HeaderName, &'static str); 1],
+        Json<crate::tech_graph::EntityKnowledgeLinkView>,
+    ),
+    ApiError,
+> {
+    let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
+    let Json(input) = payload.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    let link = crate::tech_graph::agent_link_record(&pool, &agent, input).await?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(link),
+    ))
+}
+
+async fn agent_graph_impact_handler(
+    State(pool): State<PgPool>,
+    agent: Option<Extension<VerifiedInsightAgent>>,
+    RoutePath(entity_id): RoutePath<String>,
+    query: Result<Query<crate::tech_graph::AgentImpactQuery>, QueryRejection>,
+) -> Result<
+    (
+        [(header::HeaderName, &'static str); 1],
+        Json<crate::tech_graph::ImpactAnalysisResponse>,
+    ),
+    ApiError,
+> {
+    let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
+    let Query(query) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    let impact = crate::tech_graph::agent_impact_analysis(&pool, &agent, &entity_id, query).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(impact)))
+}
+
+pub(crate) fn validate_source_list(sources: &[String]) -> Result<(), ApiError> {
     const MAX_SOURCE_REFERENCES: usize = 32;
     if sources.is_empty()
         || sources.len() > MAX_SOURCE_REFERENCES
@@ -123,20 +236,20 @@ fn validate_source_list(sources: &[String]) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn parse_submission_uuid(value: &str) -> Result<String, ApiError> {
+pub(crate) fn parse_submission_uuid(value: &str) -> Result<String, ApiError> {
     uuid::Uuid::parse_str(value)
         .map(|u| u.to_string())
         .map_err(|_| ApiError(ErrorCode::InvalidInput))
 }
 
-fn payload_fingerprint(value: impl Serialize) -> Result<String, ApiError> {
+pub(crate) fn payload_fingerprint(value: impl Serialize) -> Result<String, ApiError> {
     Ok(format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&value).map_err(|_| ApiError(ErrorCode::InvalidInput))?)
     ))
 }
 
-async fn authority(
+pub(crate) async fn authority(
     conn: &mut PgConnection,
     agent: &VerifiedInsightAgent,
     client_id: &str,
@@ -179,7 +292,7 @@ async fn authority(
         .ok_or(ApiError(ErrorCode::Forbidden))
 }
 
-async fn verify_project_sources(
+pub(crate) async fn verify_project_sources(
     conn: &mut PgConnection,
     wiki: &str,
     project_id: &str,
