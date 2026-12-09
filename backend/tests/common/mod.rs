@@ -65,6 +65,10 @@ impl TestClient {
         self.request("POST", path, body, Some(ORIGIN), true).await
     }
 
+    pub async fn patch(&mut self, path: &str, body: Value) -> Reply {
+        self.request("PATCH", path, body, Some(ORIGIN), true).await
+    }
+
     pub async fn get(&mut self, path: &str) -> Reply {
         self.request("GET", path, Value::Null, None, false).await
     }

@@ -1,0 +1,100 @@
+REGLA DE CUOTA MIXTA (70 % SEMANTICA / 30 % EXPANSION EN GRAFO)
+Spec 009 — Recuperacion hibrida de contexto (POST .../hybrid-context)
+Fecha: 2026-12-09
+=======================================================================
+
+1. PROPOSITO
+------------
+Cuando una wiki acumula decenas o cientos de entradas de conocimiento, la
+busqueda semantica por coseno exacto tiende a llenar por si sola todo el
+limite `limit` de la lista `records`. Sin una cuota reservada, las entradas
+vinculadas a componentes dependientes a 1..max_hops (por ejemplo, contratos
+SAP aguas abajo, manuales del repositorio o runbooks del equipo propietario)
+quedarian desplazadas de `records` en consultas con `limit` pequeno (como 5 o 10).
+
+Esta regla garantiza que tanto humanos (canal web) como agentes autorizados
+(canal privado mTLS -> stdio) reciban en una sola respuesta:
+  - Las coincidencias mas relevantes por significado (`origin: "semantic"`, hop 0).
+  - Documentacion clave de dependencias vecinas (`origin: "graph_expansion"`, hop >= 1),
+    junto con los nodos (`entities`), aristas (`edges`) y disputas (`disputes`).
+
+
+2. FORMULA EXACTA DE CUPOS SOBRE `limit` (rango permitido: 1..=20)
+------------------------------------------------------------------
+Sea `L = limit`:
+
+- Si `L < 3` (es decir, `L = 1` o `L = 2`):
+    * `graph_quota = 0` (se priorizan aciertos semanticos directos; solo se
+      rellena con `graph_expansion` si faltan aciertos semanticos).
+    * `semantic_quota = L`.
+
+- Si `L >= 3`:
+    * `graph_quota = max(1, floor(L * 30 / 100))`
+      (hasta 30 % de `L`, garantizando al menos 1 cupo cuando `L >= 3`).
+    * `semantic_quota = L - graph_quota` (al menos 70 % de `L`).
+
+Tabla de referencia por valor comun de `limit`:
+  limit =  1 -> semantic_quota =  1, graph_quota = 0
+  limit =  2 -> semantic_quota =  2, graph_quota = 0
+  limit =  3 -> semantic_quota =  2, graph_quota = 1
+  limit =  5 -> semantic_quota =  4, graph_quota = 1
+  limit = 10 -> semantic_quota =  7, graph_quota = 3
+  limit = 15 -> semantic_quota = 11, graph_quota = 4
+  limit = 20 -> semantic_quota = 14, graph_quota = 6
+
+
+3. ALGORITMO DE FUSION, DEDUPLICACION Y REASIGNACION DE SOBRANTES
+-----------------------------------------------------------------
+Todo el calculo ocurre sobre los resultados ya filtrados por autorizacion
+dentro de una unica transaccion `REPEATABLE READ READ ONLY`:
+
+Paso 1 — Candidatos semanticos (`S`):
+  - Ordenados por distancia coseno exacta ascendente (`MIN(embedding <=> q)`),
+    desempatados por `record_id COLLATE "C" ASC`, sin duplicados por `record_id`.
+  - Cada elemento lleva `origin = "semantic"` y `hop_distance = 0`.
+  - Nunca se exponen puntuaciones crudas (`score`/`distance`) ni conteos globales.
+
+Paso 2 — Candidatos de expansion en grafo (`G`):
+  - Obtenidos de `tech_entity_knowledge_links` sobre las entidades alcanzadas
+    en `WITH RECURSIVE ... CYCLE` (1..=max_hops, mas anclas explicitas si las hay).
+  - Deduplicados por `record_id` conservando la menor `hop_distance`.
+  - Ordenados deterministicamente por `hop_distance ASC, record_id COLLATE "C" ASC`.
+  - Excluyen cualquier `record_id` que ya figure en la seleccion semantica final
+    (ningun registro puede aparecer dos veces en `records`).
+
+Paso 3 — Seleccion con cuota mixta y redistribucion:
+  a) Si existen candidatos en `G` que no esten en los primeros `semantic_quota`
+     elementos de `S`:
+       - Se toman hasta `semantic_quota` elementos de `S` (respetando su orden).
+       - Se filtran los candidatos de `G` descartando los `record_id` ya tomados.
+       - Se toman hasta `graph_quota` elementos de `G`.
+  b) Reasignacion de cupos sobrantes (nunca se desperdician cupos bajo `limit`):
+       - Si `G` aporto menos de `graph_quota` registros unicos, los cupos
+         sobrantes se completan con los siguientes elementos disponibles de `S`.
+       - Si `S` aporto menos de `semantic_quota` registros (por ejemplo, consulta
+         solo por anclas o pocos aciertos semanticos), los cupos sobrantes se
+         completan con los siguientes elementos disponibles de `G`.
+  c) El resultado final contiene como maximo `limit` registros unicos:
+       - Primero los aciertos `origin: "semantic"` (orden exacto por similitud).
+       - Luego los registros `origin: "graph_expansion"` (orden exacto por
+         `hop_distance ASC, record_id COLLATE "C" ASC`).
+
+
+4. COMPORTAMIENTO EN DEGRADACION (SEMANTICA APAGADA O FALLIDA)
+--------------------------------------------------------------
+- Consulta solo por texto (`anchor_entity_ids` vacio):
+    * Devuelve HTTP `503 service_unavailable`. No simula resultados semanticos.
+- Consulta con anclas estructurales (`anchor_entity_ids` no vacio):
+    * Devuelve HTTP `200 OK` con `semantic_status: "unavailable"`.
+    * Como `S` esta vacio, el 100 % de los cupos hasta `limit` se reasignan
+      automaticamente a los registros vinculados por expansion en grafo (`G`),
+      manteniendo orden determinista y cero duplicados.
+
+
+5. GARANTIAS DE SEGURIDAD Y AISLAMIENTO
+---------------------------------------
+- La cuota 70/30 opera EXCLUSIVAMENTE despues de aplicar todos los controles
+  de aislamiento por wiki, compartimentos empresariales (`company_permissions`)
+  y permisos/reglas epistemicamente verificadas del canal privado de agentes
+  (`verified_fact` | `decision`, fuentes 100 % del proyecto, sin disputas abiertas).
+- Un registro no autorizado nunca entra en `S` ni en `G`, ni consume cuota.

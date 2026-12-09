@@ -463,6 +463,13 @@ async fn inspect_target_disposition(
     allowed.insert("semantic_index_jobs");
     allowed.insert("semantic_embeddings");
     allowed.insert("semantic_activation_state");
+    allowed.insert("tech_entities");
+    allowed.insert("tech_entity_sources");
+    allowed.insert("tech_dependency_edges");
+    allowed.insert("tech_dependency_edge_sources");
+    allowed.insert("tech_dependency_disputes");
+    allowed.insert("tech_entity_knowledge_links");
+    allowed.insert("tech_graph_submissions");
 
     for table in &public_tables {
         if !allowed.contains(table.as_str()) {

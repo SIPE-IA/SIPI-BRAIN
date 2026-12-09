@@ -53,3 +53,27 @@ async fn private_dispatcher_cannot_reach_human_routes() {
     );
     assert_eq!(result["status"], 404);
 }
+
+#[tokio::test]
+async fn private_dispatcher_routes_graph_and_hybrid_context_with_scope_enforcement() {
+    let (db, _pool) = IsolatedTestDb::new_migrated().await;
+    let impact = invoke(
+        &db.dsn,
+        json!({
+            "method": "GET",
+            "path": "/api/agent-memory/v1/graph/entities/ent-1/impact?client_id=client-a&project_id=project-a",
+            "body": null,
+        }),
+    );
+    assert_eq!(impact["status"], 403);
+
+    let hybrid = invoke(
+        &db.dsn,
+        json!({
+            "method": "POST",
+            "path": "/api/agent-memory/v1/hybrid-context",
+            "body": {"client_id": "client-a", "project_id": "project-a", "query": "billing"},
+        }),
+    );
+    assert_eq!(hybrid["status"], 403);
+}

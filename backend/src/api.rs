@@ -1,9 +1,16 @@
 use crate::{
     agent_connection::{Catalog, Destination, TestResult},
     auth, db,
+    hybrid_context::{self, HybridContextResponse, WebHybridContextInput},
     models::*,
     semantic_search::{self, SemanticRuntime, SemanticSearchResponse, WebSemanticSearchInput},
     services,
+    tech_graph::{
+        self, CreateEdgeInput, CreateEntityInput, CreateLinkInput, DependencyEdgeView,
+        EdgeTransitionOutcome, EntityKnowledgeLinkView, ImpactAnalysisResponse, ImpactQuery,
+        ListEntitiesQuery, RetireEntityInput, TechEntityDetail, TechEntitySummary,
+        TransitionEdgeInput, UpdateEntityInput,
+    },
 };
 use axum::{
     Json, Router,
@@ -162,6 +169,29 @@ pub async fn application_with_nexus_exchange(
         )
         .route("/wikis/{wiki_id}/records", get(records).post(create_record))
         .route("/wikis/{wiki_id}/semantic-search", post(web_semantic_search))
+        .route("/wikis/{wiki_id}/hybrid-context", post(web_hybrid_context))
+        .route(
+            "/wikis/{wiki_id}/graph/entities",
+            get(graph_list_entities).post(graph_create_entity),
+        )
+        .route(
+            "/wikis/{wiki_id}/graph/entities/{entity_id}",
+            get(graph_get_entity).patch(graph_update_entity),
+        )
+        .route(
+            "/wikis/{wiki_id}/graph/entities/{entity_id}/retire",
+            post(graph_retire_entity),
+        )
+        .route(
+            "/wikis/{wiki_id}/graph/entities/{entity_id}/impact",
+            get(graph_impact_analysis),
+        )
+        .route("/wikis/{wiki_id}/graph/edges", post(graph_create_edge))
+        .route(
+            "/wikis/{wiki_id}/graph/edges/{edge_id}/transitions",
+            post(graph_transition_edge),
+        )
+        .route("/wikis/{wiki_id}/graph/links", post(graph_link_record))
         .route("/wikis/{wiki_id}/records/{record_id}", get(record))
         .route(
             "/wikis/{wiki_id}/insight-citations/{record_id}",
@@ -800,5 +830,143 @@ async fn web_semantic_search(
     Ok(Json(
         semantic_search::web_semantic_search(&state.pool, &state.semantic, &user, &wiki_id, query)
             .await?,
+    ))
+}
+
+async fn web_hybrid_context(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(wiki_id): RoutePath<String>,
+    payload: Result<Json<WebHybridContextInput>, JsonRejection>,
+) -> Result<Json<HybridContextResponse>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let query = input(payload)?;
+    Ok(Json(
+        hybrid_context::web_hybrid_context(&state.pool, &state.semantic, &user, &wiki_id, query)
+            .await?,
+    ))
+}
+
+async fn graph_list_entities(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(wiki_id): RoutePath<String>,
+    query: Result<Query<ListEntitiesQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Items<TechEntitySummary>>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let Query(query) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    Ok(Json(
+        tech_graph::web_list_entities(&state.pool, &user, &wiki_id, query).await?,
+    ))
+}
+
+async fn graph_create_entity(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(wiki_id): RoutePath<String>,
+    payload: Result<Json<CreateEntityInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<TechEntityDetail>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(tech_graph::web_create_entity(&state.pool, &user, &wiki_id, input(payload)?).await?),
+    ))
+}
+
+async fn graph_get_entity(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, entity_id)): RoutePath<(String, String)>,
+) -> Result<Json<TechEntityDetail>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        tech_graph::web_get_entity(&state.pool, &user, &wiki_id, &entity_id).await?,
+    ))
+}
+
+async fn graph_update_entity(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, entity_id)): RoutePath<(String, String)>,
+    payload: Result<Json<UpdateEntityInput>, JsonRejection>,
+) -> Result<Json<TechEntityDetail>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        tech_graph::web_update_entity(&state.pool, &user, &wiki_id, &entity_id, input(payload)?)
+            .await?,
+    ))
+}
+
+async fn graph_retire_entity(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, entity_id)): RoutePath<(String, String)>,
+    payload: Result<Json<RetireEntityInput>, JsonRejection>,
+) -> Result<Json<TechEntityDetail>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(
+        tech_graph::web_retire_entity(&state.pool, &user, &wiki_id, &entity_id, input(payload)?)
+            .await?,
+    ))
+}
+
+async fn graph_create_edge(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(wiki_id): RoutePath<String>,
+    payload: Result<Json<CreateEdgeInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<DependencyEdgeView>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(tech_graph::web_create_edge(&state.pool, &user, &wiki_id, input(payload)?).await?),
+    ))
+}
+
+async fn graph_transition_edge(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, edge_id)): RoutePath<(String, String)>,
+    payload: Result<Json<TransitionEdgeInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<EdgeTransitionOutcome>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            tech_graph::web_transition_edge(
+                &state.pool,
+                &user,
+                &wiki_id,
+                &edge_id,
+                input(payload)?,
+            )
+            .await?,
+        ),
+    ))
+}
+
+async fn graph_link_record(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(wiki_id): RoutePath<String>,
+    payload: Result<Json<CreateLinkInput>, JsonRejection>,
+) -> Result<(StatusCode, Json<EntityKnowledgeLinkView>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(tech_graph::web_link_record(&state.pool, &user, &wiki_id, input(payload)?).await?),
+    ))
+}
+
+async fn graph_impact_analysis(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki_id, entity_id)): RoutePath<(String, String)>,
+    query: Result<Query<ImpactQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<ImpactAnalysisResponse>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let Query(query) = query.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    Ok(Json(
+        tech_graph::web_impact_analysis(&state.pool, &user, &wiki_id, &entity_id, query).await?,
     ))
 }

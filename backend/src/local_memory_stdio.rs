@@ -16,6 +16,11 @@ const CONTEXT: &str = "/api/agent-memory/v1/context";
 const RECORDS: &str = "/api/agent-memory/v1/records";
 const PENDING_QUESTIONS: &str = "/api/agent-memory/v1/pending-questions";
 const SEMANTIC_SEARCH: &str = "/api/agent-memory/v1/semantic-search";
+const HYBRID_CONTEXT: &str = "/api/agent-memory/v1/hybrid-context";
+const GRAPH_ENTITIES: &str = "/api/agent-memory/v1/graph/entities";
+const GRAPH_EDGES: &str = "/api/agent-memory/v1/graph/edges";
+const GRAPH_LINKS: &str = "/api/agent-memory/v1/graph/links";
+const GRAPH_ENTITIES_PREFIX: &str = "/api/agent-memory/v1/graph/entities/";
 const RECORDS_PREFIX: &str = "/api/agent-memory/v1/records/";
 const TASKS_PREFIX: &str = "/api/agent-memory/v1/tasks/";
 
@@ -109,6 +114,46 @@ async fn dispatch(pool: PgPool, principal: String, input: Envelope) -> Value {
             "/semantic-search".to_owned(),
             Body::from(input.body.to_string()),
         ),
+        ("POST", HYBRID_CONTEXT) if uri.query().is_none() && input.body.is_object() => (
+            Method::POST,
+            "/hybrid-context".to_owned(),
+            Body::from(input.body.to_string()),
+        ),
+        ("POST", GRAPH_ENTITIES) if uri.query().is_none() && input.body.is_object() => (
+            Method::POST,
+            "/graph/entities".to_owned(),
+            Body::from(input.body.to_string()),
+        ),
+        ("POST", GRAPH_EDGES) if uri.query().is_none() && input.body.is_object() => (
+            Method::POST,
+            "/graph/edges".to_owned(),
+            Body::from(input.body.to_string()),
+        ),
+        ("POST", GRAPH_LINKS) if uri.query().is_none() && input.body.is_object() => (
+            Method::POST,
+            "/graph/links".to_owned(),
+            Body::from(input.body.to_string()),
+        ),
+        ("GET", path)
+            if input.body.is_null()
+                && path
+                    .strip_prefix(GRAPH_ENTITIES_PREFIX)
+                    .and_then(|rest| rest.strip_suffix("/impact"))
+                    .is_some_and(valid_segment) =>
+        {
+            let Some(query) = uri.query() else {
+                return error(400, "invalid_input");
+            };
+            let id = path
+                .strip_prefix(GRAPH_ENTITIES_PREFIX)
+                .and_then(|rest| rest.strip_suffix("/impact"))
+                .unwrap();
+            (
+                Method::GET,
+                format!("/graph/entities/{id}/impact?{query}"),
+                Body::empty(),
+            )
+        }
         ("POST", path)
             if uri.query().is_none()
                 && input.body.is_object()

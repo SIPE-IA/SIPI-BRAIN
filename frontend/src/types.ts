@@ -361,6 +361,196 @@ export interface SemanticSearchResponse {
   results: SemanticSearchHit[]
 }
 
+export type TechEntityType = 'client' | 'service' | 'sap_integration' | 'repository' | 'team'
+export type TechRelationType =
+  | 'depends_on'
+  | 'integrates_with'
+  | 'owned_by'
+  | 'hosted_in'
+  | 'belongs_to'
+  | 'exposes'
+export type TechLinkKind = 'documents' | 'impacts' | 'governs' | 'incident'
+export type TechImpactDirection = 'upstream' | 'downstream' | 'both'
+
+export interface TechEntitySummary {
+  id: string
+  wiki_id: string
+  entity_type: TechEntityType
+  canonical_key: string
+  name: string
+  description: string
+  client_id: string | null
+  project_id: string | null
+  company_id: string | null
+  epistemic_kind: EpistemicKind
+  state: 'active' | 'retired'
+  source_ids: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface DependencyEdgeView {
+  id: string
+  wiki_id: string
+  source_entity_id: string
+  target_entity_id: string
+  relation_type: TechRelationType
+  rationale: string
+  epistemic_kind: EpistemicKind
+  state: 'active' | 'superseded' | 'disputed'
+  superseded_by_edge_id: string | null
+  source_ids: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface DependencyDisputeView {
+  dispute_id: string
+  edge_id: string
+  proposed_target_entity_id: string | null
+  note: string
+  original_source_ids: string[]
+  contradicting_source_ids: string[]
+  state: 'open' | 'resolved'
+  created_at: string
+}
+
+export interface EntityKnowledgeLinkView {
+  wiki_id: string
+  entity_id: string
+  record_id: string
+  link_kind: TechLinkKind
+  title: string
+  revision_id: string
+  source_ids: string[]
+  created_at: string
+}
+
+export interface TechEntityDetail {
+  entity: TechEntitySummary
+  outgoing_edges: DependencyEdgeView[]
+  incoming_edges: DependencyEdgeView[]
+  disputes: DependencyDisputeView[]
+  linked_records: EntityKnowledgeLinkView[]
+}
+
+export interface ImpactEntity {
+  entity_id: string
+  entity_type: TechEntityType
+  canonical_key: string
+  name: string
+  hop_distance: number
+  source_ids: string[]
+}
+
+export interface ImpactEdge {
+  edge_id: string
+  source_entity_id: string
+  target_entity_id: string
+  relation_type: TechRelationType
+  hop_distance: number
+  state: string
+  source_ids: string[]
+}
+
+export interface ImpactLinkedRecord {
+  record_id: string
+  revision_id: string
+  title: string
+  entity_id: string
+  link_kind: TechLinkKind
+  hop_distance: number
+  source_ids: string[]
+}
+
+export interface ImpactAnalysisResponse {
+  root_entity_id: string
+  direction: TechImpactDirection
+  max_hops: number
+  entities: ImpactEntity[]
+  edges: ImpactEdge[]
+  disputes: DependencyDisputeView[]
+  linked_records: ImpactLinkedRecord[]
+}
+
+export interface HybridRecordHit {
+  record_id: string
+  revision_id: string
+  title: string
+  origin: 'semantic' | 'graph_expansion'
+  hop_distance: number
+  source_ids: string[]
+}
+
+export interface HybridContextResponse {
+  semantic_status: 'enabled' | 'unavailable'
+  records: HybridRecordHit[]
+  entities: ImpactEntity[]
+  edges: ImpactEdge[]
+  disputes: DependencyDisputeView[]
+}
+
+export interface CreateTechEntityInput {
+  submission_id: string
+  entity_type: TechEntityType
+  canonical_key: string
+  name: string
+  description: string
+  client_id: string | null
+  project_id: string | null
+  company_id: string | null
+  epistemic_kind: EpistemicKind
+  source_ids: string[]
+}
+
+export interface UpdateTechEntityInput {
+  submission_id: string
+  name?: string
+  description?: string
+  epistemic_kind?: EpistemicKind
+  add_source_ids?: string[]
+}
+
+export interface CreateTechEdgeInput {
+  submission_id: string
+  source_entity_id: string
+  target_entity_id: string
+  relation_type: TechRelationType
+  rationale: string
+  epistemic_kind: EpistemicKind
+  source_ids: string[]
+}
+
+export interface TransitionTechEdgeInput {
+  submission_id: string
+  explicit_substitution: boolean
+  new_target_entity_id: string | null
+  rationale: string
+  epistemic_kind: 'verified_fact' | 'decision'
+  source_ids: string[]
+}
+
+export interface EdgeTransitionOutcome {
+  status: 'edge_superseded' | 'dispute_recorded'
+  previous_edge_id: string
+  new_edge: DependencyEdgeView | null
+  dispute: DependencyDisputeView | null
+}
+
+export interface CreateTechLinkInput {
+  submission_id: string
+  entity_id: string
+  record_id: string
+  link_kind: TechLinkKind
+}
+
+export interface HybridContextInput {
+  query?: string
+  anchor_entity_ids?: string[]
+  max_hops?: number
+  limit?: number
+}
+
 export type ActiveSelection =
   | null
   | { kind: 'llmwiki'; wikiId: string; companyId: string | null }

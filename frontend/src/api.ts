@@ -8,7 +8,12 @@ import type {
   MaintenanceInput, MemoryMapSnapshot, NexusDetectionConfigInput, NexusDetectionState,
   PrivateExperience, PrivateExperienceInput, ProposalInput, ProposalResult,
   RecordDetail, RecordInput, RecordLink, RecordQuery, RecordSummary, ResolutionInput,
-  SecretCreated, SemanticSearchResponse, SessionState, Source, SourceInput, Wiki, WikiEvent, WikiMaintenance,
+  SecretCreated, SemanticSearchResponse, SessionState, Source, SourceInput,
+  CreateTechEdgeInput, CreateTechEntityInput, CreateTechLinkInput, DependencyEdgeView,
+  EdgeTransitionOutcome, EntityKnowledgeLinkView, HybridContextInput, HybridContextResponse,
+  ImpactAnalysisResponse, TechEntityDetail, TechEntitySummary, TechEntityType,
+  TechImpactDirection, TransitionTechEdgeInput, UpdateTechEntityInput,
+  Wiki, WikiEvent, WikiMaintenance,
   WikiActivitySummary, WikiAdminIndex, WikiAdminItem, WikiCreateInput,
 } from './types'
 
@@ -302,5 +307,81 @@ export class ApiClient {
       { query, limit },
       200,
     )
+  }
+
+  graphEntities(
+    wikiId: string,
+    filters: { entity_type?: TechEntityType | ''; q?: string; include_retired?: boolean; limit?: number } = {},
+  ): Promise<Items<TechEntitySummary>> {
+    const query = new URLSearchParams()
+    if (filters.entity_type) query.set('entity_type', filters.entity_type)
+    if (filters.q?.trim()) query.set('q', filters.q.trim())
+    if (filters.include_retired) query.set('include_retired', 'true')
+    if (filters.limit !== undefined) query.set('limit', String(filters.limit))
+    const suffix = query.toString() ? `?${query}` : ''
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/graph/entities${suffix}`)
+  }
+
+  graphEntity(wikiId: string, entityId: string): Promise<TechEntityDetail> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/graph/entities/${encodeURIComponent(entityId)}`,
+    )
+  }
+
+  createGraphEntity(wikiId: string, input: CreateTechEntityInput): Promise<TechEntityDetail> {
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/graph/entities`, input)
+  }
+
+  updateGraphEntity(
+    wikiId: string,
+    entityId: string,
+    input: UpdateTechEntityInput,
+  ): Promise<TechEntityDetail> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/graph/entities/${encodeURIComponent(entityId)}`,
+      input,
+      200,
+      'PATCH',
+    )
+  }
+
+  createGraphEdge(wikiId: string, input: CreateTechEdgeInput): Promise<DependencyEdgeView> {
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/graph/edges`, input)
+  }
+
+  transitionGraphEdge(
+    wikiId: string,
+    edgeId: string,
+    input: TransitionTechEdgeInput,
+  ): Promise<EdgeTransitionOutcome> {
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/graph/edges/${encodeURIComponent(edgeId)}/transitions`,
+      input,
+      201,
+      'POST',
+    )
+  }
+
+  createGraphLink(wikiId: string, input: CreateTechLinkInput): Promise<EntityKnowledgeLinkView> {
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/graph/links`, input)
+  }
+
+  graphImpact(
+    wikiId: string,
+    entityId: string,
+    options: { direction?: TechImpactDirection; max_hops?: number; limit?: number } = {},
+  ): Promise<ImpactAnalysisResponse> {
+    const query = new URLSearchParams()
+    if (options.direction) query.set('direction', options.direction)
+    if (options.max_hops !== undefined) query.set('max_hops', String(options.max_hops))
+    if (options.limit !== undefined) query.set('limit', String(options.limit))
+    const suffix = query.toString() ? `?${query}` : ''
+    return this.request(
+      `/wikis/${encodeURIComponent(wikiId)}/graph/entities/${encodeURIComponent(entityId)}/impact${suffix}`,
+    )
+  }
+
+  hybridContext(wikiId: string, input: HybridContextInput): Promise<HybridContextResponse> {
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/hybrid-context`, input, 200)
   }
 }
