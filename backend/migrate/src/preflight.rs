@@ -459,6 +459,10 @@ async fn inspect_target_disposition(
     allowed.insert("_sqlx_migrations");
     allowed.insert("migration_cutover_state");
     allowed.insert("tower_sessions");
+    allowed.insert("semantic_profiles");
+    allowed.insert("semantic_index_jobs");
+    allowed.insert("semantic_embeddings");
+    allowed.insert("semantic_activation_state");
 
     for table in &public_tables {
         if !allowed.contains(table.as_str()) {

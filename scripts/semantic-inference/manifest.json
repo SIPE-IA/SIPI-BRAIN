@@ -1,0 +1,12 @@
+{
+  "profile_id": "e5-small-v1",
+  "model_name": "intfloat/multilingual-e5-small",
+  "model_revision": "local-deterministic-v1",
+  "model_digest": "0d2b1da6dbcdb9e9a708d1de05744e13301d8a1f12df11a2296b70b7e9f57c76",
+  "artifact_digest": "0d2b1da6dbcdb9e9a708d1de05744e13301d8a1f12df11a2296b70b7e9f57c76",
+  "dimension": 384,
+  "segmenter_version": "e5-token-v1",
+  "max_tokens": 256,
+  "offline_only": true,
+  "worker_script": "scripts/semantic-inference/server.py"
+}

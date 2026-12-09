@@ -1,4 +1,10 @@
-use crate::{agent_connection::{Catalog, Destination, TestResult}, auth, db, models::*, services};
+use crate::{
+    agent_connection::{Catalog, Destination, TestResult},
+    auth, db,
+    models::*,
+    semantic_search::{self, SemanticRuntime, SemanticSearchResponse, WebSemanticSearchInput},
+    services,
+};
 use axum::{
     Json, Router,
     extract::{Path as RoutePath, Query, Request, State, rejection::JsonRejection},
@@ -19,6 +25,7 @@ pub struct AppState {
     pub origins: Arc<Vec<String>>,
     catalog: Catalog,
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
+    semantic: SemanticRuntime,
 }
 
 pub async fn application(
@@ -26,7 +33,24 @@ pub async fn application(
     origin: &str,
     static_dir: &Path,
 ) -> Result<Router, String> {
-    application_with_catalog_and_vault(pool, origin, static_dir, Catalog::default(), None).await
+    application_full(
+        pool,
+        origin,
+        static_dir,
+        Catalog::default(),
+        None,
+        SemanticRuntime::default(),
+    )
+    .await
+}
+
+pub async fn application_with_semantic(
+    pool: PgPool,
+    origin: &str,
+    static_dir: &Path,
+    semantic: SemanticRuntime,
+) -> Result<Router, String> {
+    application_full(pool, origin, static_dir, Catalog::default(), None, semantic).await
 }
 
 pub async fn application_with_catalog(
@@ -35,7 +59,7 @@ pub async fn application_with_catalog(
     static_dir: &Path,
     catalog: Catalog,
 ) -> Result<Router, String> {
-    application_with_catalog_and_vault(pool, origin, static_dir, catalog, None).await
+    application_full(pool, origin, static_dir, catalog, None, SemanticRuntime::default()).await
 }
 
 pub async fn application_with_vault(
@@ -44,7 +68,15 @@ pub async fn application_with_vault(
     static_dir: &Path,
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
 ) -> Result<Router, String> {
-    application_with_catalog_and_vault(pool, origin, static_dir, Catalog::default(), vault).await
+    application_full(
+        pool,
+        origin,
+        static_dir,
+        Catalog::default(),
+        vault,
+        SemanticRuntime::default(),
+    )
+    .await
 }
 
 pub async fn application_with_catalog_and_vault(
@@ -53,6 +85,17 @@ pub async fn application_with_catalog_and_vault(
     static_dir: &Path,
     catalog: Catalog,
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
+) -> Result<Router, String> {
+    application_full(pool, origin, static_dir, catalog, vault, SemanticRuntime::default()).await
+}
+
+pub async fn application_full(
+    pool: PgPool,
+    origin: &str,
+    static_dir: &Path,
+    catalog: Catalog,
+    vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
+    semantic: SemanticRuntime,
 ) -> Result<Router, String> {
     if !static_dir.is_dir() || !static_dir.join("index.html").is_file() {
         return Err("Static directory must contain index.html.".into());
@@ -72,6 +115,7 @@ pub async fn application_with_catalog_and_vault(
         origins: Arc::new(origins),
         catalog,
         vault,
+        semantic,
     };
     let sessions = SessionManagerLayer::new(store)
         .with_name("sipibrain.sid")
@@ -103,6 +147,7 @@ pub async fn application_with_catalog_and_vault(
             get(private_experiences).post(create_private_experience),
         )
         .route("/wikis/{wiki_id}/records", get(records).post(create_record))
+        .route("/wikis/{wiki_id}/semantic-search", post(web_semantic_search))
         .route("/wikis/{wiki_id}/records/{record_id}", get(record))
         .route(
             "/wikis/{wiki_id}/insight-citations/{record_id}",
@@ -722,5 +767,19 @@ async fn insight_task_usage(
     let user = auth::require_user(&state.pool, &session).await?;
     Ok(Json(
         crate::insight_memory::human_task_usage(&state.pool, &user, &wiki_id, &task_id).await?,
+    ))
+}
+
+async fn web_semantic_search(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(wiki_id): RoutePath<String>,
+    payload: Result<Json<WebSemanticSearchInput>, JsonRejection>,
+) -> Result<Json<SemanticSearchResponse>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let query = input(payload)?;
+    Ok(Json(
+        semantic_search::web_semantic_search(&state.pool, &state.semantic, &user, &wiki_id, query)
+            .await?,
     ))
 }

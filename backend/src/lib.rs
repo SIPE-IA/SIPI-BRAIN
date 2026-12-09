@@ -12,5 +12,8 @@ pub mod local_memory_stdio;
 pub mod models;
 pub mod nexus_registry;
 pub mod pilot;
+pub mod semantic_index;
+pub mod semantic_ops;
+pub mod semantic_search;
 pub mod services;
 pub mod windows_vault;

@@ -1,0 +1,188 @@
+{
+  "corpus_id": "semantic-006-synthetic-multilingual-v1",
+  "description": "Synthetic bilingual (ES/EN) evaluation corpus for Spec 006 SC-003 across web and agent channels. Contains zero real client or production data.",
+  "authorized_records": [
+    {
+      "id": "rec-auth-01",
+      "epistemic_kind": "decision",
+      "title": "Argon2id credential verification and CSRF cookie hardening",
+      "body_markdown": "User sign-in sessions verify passwords with Argon2id hashes and require strict CSRF token headers alongside SameSite session cookies.",
+      "source_body": "Synthetic architecture note on authentication hardening."
+    },
+    {
+      "id": "rec-backup-02",
+      "epistemic_kind": "decision",
+      "title": "PostgreSQL snapshot backup and rollback continuity plan",
+      "body_markdown": "Before any cutover window, operators capture a consistent database snapshot backup so service restoration and rollback complete cleanly after an outage.",
+      "source_body": "Synthetic continuity runbook for backup and restore."
+    },
+    {
+      "id": "rec-isolation-03",
+      "epistemic_kind": "verified_fact",
+      "title": "Tenant company scope boundaries and immediate permission revocation",
+      "body_markdown": "Each client company compartment enforces strict authorization boundaries; revoking a user permission removes visibility immediately on the next read.",
+      "source_body": "Synthetic security baseline on tenant isolation."
+    },
+    {
+      "id": "rec-billing-04",
+      "epistemic_kind": "verified_fact",
+      "title": "Electronic invoice tax calculation and SRI fiscal receipts",
+      "body_markdown": "Electronic billing workflows validate IVA tax withholdings and issue signed SRI fiscal comprobante documents for every customer invoice.",
+      "source_body": "Synthetic fiscal requirement for electronic invoicing."
+    },
+    {
+      "id": "rec-sap-05",
+      "epistemic_kind": "decision",
+      "title": "SAP ERP BAPI and OData accounting connector design",
+      "body_markdown": "Integration with SAP FI and MM modules runs through controlled RFC BAPI calls and OData endpoints to post accounting entries safely.",
+      "source_body": "Synthetic ERP integration architecture specification."
+    },
+    {
+      "id": "rec-vector-06",
+      "epistemic_kind": "decision",
+      "title": "pgvector exact cosine similarity and chunked embedding storage",
+      "body_markdown": "Semantic retrieval stores 384-dimensional chunk embeddings in PostgreSQL pgvector and evaluates exact cosine distance per authorized wiki.",
+      "source_body": "Synthetic search design decision for exact vector cosine queries."
+    },
+    {
+      "id": "rec-conflict-07",
+      "epistemic_kind": "verified_fact",
+      "title": "Concurrent revision proposal conflict and optimistic generation locking",
+      "body_markdown": "When two contributors edit the same head revision simultaneously, the second proposal enters a pending conflict until an administrator resolves the contradiction.",
+      "source_body": "Synthetic concurrency specification for edit conflicts."
+    },
+    {
+      "id": "rec-exchange-08",
+      "epistemic_kind": "decision",
+      "title": "Mediated agent A2A exchange receipts over mTLS certificates",
+      "body_markdown": "Cross-agent delivery uses mediated exchange receipts authenticated by mutual TLS certificates so each destination agent identity is verified.",
+      "source_body": "Synthetic A2A mediation policy."
+    },
+    {
+      "id": "rec-governance-09",
+      "epistemic_kind": "decision",
+      "title": "Sanitized global pattern approval and DepthWiki layer governance",
+      "body_markdown": "Promoting reusable technical patterns into the global layer requires explicit approver sign-off and anonymized content free of client identifiers.",
+      "source_body": "Synthetic governance standard for global knowledge layers."
+    },
+    {
+      "id": "rec-rfd-10",
+      "epistemic_kind": "verified_fact",
+      "title": "Functional requirement specification provenance and verified evidence",
+      "body_markdown": "Every RFD functional specification distinguishes verified facts and documented decisions from unverified assumptions using immutable source provenance citations.",
+      "source_body": "Synthetic RFD traceability guideline."
+    },
+    {
+      "id": "rec-deploy-11",
+      "epistemic_kind": "decision",
+      "title": "Docker container startup and PostgreSQL schema migration bootstrap",
+      "body_markdown": "Local deployment launches the PostgreSQL database container on a dedicated loopback port and runs explicit schema initialization prior to serving traffic.",
+      "source_body": "Synthetic deployment topology checklist."
+    },
+    {
+      "id": "rec-observability-12",
+      "epistemic_kind": "verified_fact",
+      "title": "Audit event traceability and model token latency monitoring",
+      "body_markdown": "Operational monitoring tracks request latency metrics, model token usage counters, and immutable audit trail events without logging secrets.",
+      "source_body": "Synthetic observability baseline."
+    }
+  ],
+  "unauthorized_distractors": [
+    {
+      "id": "rec-foreign-auth",
+      "wiki_id": "estimator",
+      "title": "Como proteger el acceso y la autenticacion con clave y sesion",
+      "body_markdown": "Guia exacta sobre autenticacion, login, clave, contrasena, sesion y cookie CSRF en otro wiki no autorizado.",
+      "source_body": "Foreign wiki synthetic source."
+    },
+    {
+      "id": "rec-foreign-billing",
+      "wiki_id": "estimator",
+      "title": "Calculo de impuesto IVA y emision de factura electronica SRI",
+      "body_markdown": "Documento privado de otro wiki sobre comprobante tributario, retencion fiscal y facturacion electronica.",
+      "source_body": "Foreign wiki billing synthetic source."
+    }
+  ],
+  "source_only_trap": {
+    "id": "rec-source-trap",
+    "epistemic_kind": "verified_fact",
+    "title": "General studio housekeeping checklist",
+    "body_markdown": "Keep workspaces organized and remove obsolete temporary scratch folders weekly.",
+    "source_body": "CONFIDENTIAL_SOURCE_ONLY_MARKER_99142: cobalt zeppelin accordion barometer prism."
+  },
+  "queries": [
+    {
+      "id": "q-01-auth-es",
+      "language": "es",
+      "query": "como proteger el inicio de sesion, la contrasena y las credenciales de acceso",
+      "expected_record_id": "rec-auth-01"
+    },
+    {
+      "id": "q-02-backup-es",
+      "language": "es",
+      "query": "estrategia de respaldo y recuperacion ante una caida o corte del sistema",
+      "expected_record_id": "rec-backup-02"
+    },
+    {
+      "id": "q-03-isolation-es",
+      "language": "es",
+      "query": "aislamiento por empresa y revocacion inmediata de permisos de cliente",
+      "expected_record_id": "rec-isolation-03"
+    },
+    {
+      "id": "q-04-billing-es",
+      "language": "es",
+      "query": "emision de factura electronica, comprobante tributario y retencion de impuestos",
+      "expected_record_id": "rec-billing-04"
+    },
+    {
+      "id": "q-05-sap-es",
+      "language": "es",
+      "query": "integracion contable con conector ERP SAP mediante ABAP o IDoc",
+      "expected_record_id": "rec-sap-05"
+    },
+    {
+      "id": "q-06-vector-es",
+      "language": "es",
+      "query": "busqueda semantica por similitud de coseno con vectores en postgres",
+      "expected_record_id": "rec-vector-06"
+    },
+    {
+      "id": "q-07-conflict-es",
+      "language": "es",
+      "query": "resolucion de disputas y contradicciones por ediciones concurrentes",
+      "expected_record_id": "rec-conflict-07"
+    },
+    {
+      "id": "q-08-exchange-es",
+      "language": "es",
+      "query": "mediacion de entrega entre agentes con certificados e identidad verificada",
+      "expected_record_id": "rec-exchange-08"
+    },
+    {
+      "id": "q-09-governance-es",
+      "language": "es",
+      "query": "gobernanza para aprobar patrones anonimizados en la capa global",
+      "expected_record_id": "rec-governance-09"
+    },
+    {
+      "id": "q-10-rfd-es",
+      "language": "es",
+      "query": "trazabilidad de requerimientos funcionales con fuentes y hechos verificados",
+      "expected_record_id": "rec-rfd-10"
+    },
+    {
+      "id": "q-11-deploy-en",
+      "language": "en",
+      "query": "container server startup and database schema migration bootstrap",
+      "expected_record_id": "rec-deploy-11"
+    },
+    {
+      "id": "q-12-observability-es",
+      "language": "es",
+      "query": "monitoreo de latencia, consumo de tokens y auditoria de eventos",
+      "expected_record_id": "rec-observability-12"
+    }
+  ],
+  "source_only_probe_query": "cobalt zeppelin accordion barometer prism"
+}

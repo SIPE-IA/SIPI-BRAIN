@@ -24,6 +24,7 @@ pub enum ErrorCode {
     LocalVaultUnavailable,
     SecretNameUnavailable,
     CreationIndeterminate,
+    ServiceUnavailable,
 }
 
 #[derive(Debug)]
@@ -69,6 +70,10 @@ impl IntoResponse for ApiError {
             ErrorCode::CreationIndeterminate => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Creation could not be confirmed.",
+            ),
+            ErrorCode::ServiceUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Service temporarily unavailable.",
             ),
         };
         (

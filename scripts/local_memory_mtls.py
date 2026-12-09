@@ -14,6 +14,7 @@ import subprocess
 
 CONTEXT = "/api/agent-memory/v1/context"
 RECORDS = "/api/agent-memory/v1/records"
+SEMANTIC_SEARCH = "/api/agent-memory/v1/semantic-search"
 MAX_BODY = 128 * 1024
 MAX_RESPONSE = 2 * 1024 * 1024 + 256
 
@@ -99,7 +100,9 @@ class MemoryHandler(http.server.BaseHTTPRequestHandler):
 
         path, sep, _ = self.path.partition("?")
         if (self.command, path, sep) not in (
-            ("GET", CONTEXT, "?"), ("POST", RECORDS, ""),
+            ("GET", CONTEXT, "?"),
+            ("POST", RECORDS, ""),
+            ("POST", SEMANTIC_SEARCH, ""),
         ) or len(self.path) > 2048:
             return self.reject(404, "not_found")
 

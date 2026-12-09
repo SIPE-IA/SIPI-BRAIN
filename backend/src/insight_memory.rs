@@ -81,6 +81,36 @@ pub(crate) fn router(pool: PgPool) -> Router {
         .with_state(pool)
 }
 
+/// Private router used exclusively by the mTLS -> stdio channel (`local_memory_stdio.rs`).
+/// Mounts `/semantic-search` ONLY on the private agent channel, never on the public HTTP router.
+pub fn private_router_with_semantic(
+    pool: PgPool,
+    semantic: crate::semantic_search::SemanticRuntime,
+) -> Router {
+    let semantic_route = Router::new()
+        .route("/semantic-search", post(agent_semantic_search_handler))
+        .with_state((pool.clone(), semantic));
+    router(pool).merge(semantic_route)
+}
+
+async fn agent_semantic_search_handler(
+    State((pool, runtime)): State<(PgPool, crate::semantic_search::SemanticRuntime)>,
+    agent: Option<Extension<VerifiedInsightAgent>>,
+    payload: Result<Json<crate::semantic_search::AgentSemanticSearchInput>, JsonRejection>,
+) -> Result<
+    (
+        [(header::HeaderName, &'static str); 1],
+        Json<crate::semantic_search::SemanticSearchResponse>,
+    ),
+    ApiError,
+> {
+    let Extension(agent) = agent.ok_or(ApiError(ErrorCode::Unauthenticated))?;
+    let Json(input) = payload.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+    let response =
+        crate::semantic_search::agent_semantic_search(&pool, &runtime, &agent.0, input).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(response)))
+}
+
 fn validate_source_list(sources: &[String]) -> Result<(), ApiError> {
     const MAX_SOURCE_REFERENCES: usize = 32;
     if sources.is_empty()
@@ -971,6 +1001,8 @@ async fn update_revision(
                 .bind(&record_id)
                 .execute(&mut *conn)
                 .await?;
+                crate::semantic_index::enqueue_revision_jobs_on(conn, &record_id, &new_rev_id)
+                    .await?;
                 sqlx::query(
                     "UPDATE insight_decision_disputes SET state = 'resolved'
                      WHERE record_id = $1 AND disputed_revision_id = $2 AND state = 'open'",

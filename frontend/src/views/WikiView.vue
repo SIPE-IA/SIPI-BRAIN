@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ApiClient, errorMessage } from '../api'
-import type { KnowledgeReview, ProposalResult, RecordDetail, RecordQuery, RecordSummary, Source, User, Wiki } from '../types'
+import { ApiClient, ApiError, errorMessage } from '../api'
+import type { KnowledgeReview, ProposalResult, RecordDetail, RecordQuery, RecordSummary, SemanticSearchHit, Source, User, Wiki } from '../types'
 import InsightTaskUsage from '../components/InsightTaskUsage.vue'
 import RecordEditor from '../components/RecordEditor.vue'
 import ConflictsView from './ConflictsView.vue'
@@ -29,6 +29,47 @@ const sourceBusy = ref(false)
 const targetId = ref('')
 const relation = ref('related')
 const linkBusy = ref(false)
+const semanticQuery = ref('')
+const semanticBusy = ref(false)
+const semanticResults = ref<SemanticSearchHit[]>([])
+const semanticState = ref<'idle' | 'loading' | 'ready' | 'empty' | 'unavailable' | 'error'>('idle')
+const semanticMessage = ref('')
+
+async function runSemanticSearch() {
+  const q = semanticQuery.value.trim()
+  if (!q || semanticBusy.value) return
+  semanticBusy.value = true
+  semanticState.value = 'loading'
+  semanticMessage.value = 'Searching by meaning...'
+  semanticResults.value = []
+  try {
+    const response = await props.api.semanticSearch(props.wiki.id, q, 5)
+    semanticResults.value = response.results
+    if (response.results.length === 0) {
+      semanticState.value = 'empty'
+      semanticMessage.value = 'No semantic matches found in this wiki.'
+    } else {
+      semanticState.value = 'ready'
+      semanticMessage.value = `${response.results.length} semantic result(s) found.`
+    }
+  } catch (cause) {
+    semanticResults.value = []
+    if (cause instanceof ApiError && cause.status === 503) {
+      semanticState.value = 'unavailable'
+      semanticMessage.value = 'Semantic search is currently unavailable. Standard search and record listing remain available.'
+    } else {
+      semanticState.value = 'error'
+      semanticMessage.value = errorMessage(cause)
+    }
+  } finally {
+    semanticBusy.value = false
+  }
+}
+
+async function openCitedSource(id: string) {
+  sourceId.value = id
+  await readSource()
+}
 
 async function loadIndex() {
   records.value = (await props.api.records(props.wiki.id, offset.value, filters.value)).items
@@ -142,6 +183,48 @@ onMounted(() => refreshIndex(0))
     <template v-else>
       <SearchView :records="records" :loading="loading" :offset="offset" :filters="filters"
         @search="search" @page="refreshIndex" @open="openRecord" @create="selected = null; notice = ''" />
+      <section aria-labelledby="semantic-search-heading" class="semantic-search-panel" :aria-busy="semanticBusy">
+        <h3 id="semantic-search-heading">Semantic search</h3>
+        <form name="semantic-search" @submit.prevent="runSemanticSearch">
+          <label for="semantic-query-input">Search by meaning</label>
+          <input
+            id="semantic-query-input"
+            v-model="semanticQuery"
+            name="semantic-query"
+            type="search"
+            maxlength="512"
+            placeholder="Describe a concept or decision"
+            :disabled="semanticBusy"
+            required
+          />
+          <button type="submit" :disabled="semanticBusy || !semanticQuery.trim()">Search semantically</button>
+        </form>
+        <p
+          v-if="semanticMessage"
+          :role="semanticState === 'unavailable' || semanticState === 'error' ? 'alert' : 'status'"
+          aria-live="polite"
+          class="semantic-status"
+        >
+          {{ semanticMessage }}
+        </p>
+        <ul v-if="semanticResults.length > 0" aria-label="Semantic search results">
+          <li v-for="hit in semanticResults" :key="hit.record_id">
+            <button type="button" @click="openRecord(hit.record_id)">{{ hit.title }}</button>
+            <small> · revision {{ hit.revision_id }}</small>
+            <span v-if="hit.source_ids.length > 0">
+              · Sources:
+              <button
+                v-for="sid in hit.source_ids"
+                :key="sid"
+                type="button"
+                @click="openCitedSource(sid)"
+              >
+                {{ sid }}
+              </button>
+            </span>
+          </li>
+        </ul>
+      </section>
       <RecordView v-if="selected && showDetail" :record="selected" @open="openRecord">
         <form name="record-link" @submit.prevent="saveLink">
           <label>Related record ID<input v-model="targetId" name="link-target" required :disabled="linkBusy" /></label>

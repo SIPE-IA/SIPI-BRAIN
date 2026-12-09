@@ -1,4 +1,5 @@
-use crate::insight_memory::{VerifiedInsightAgent, router};
+use crate::insight_memory::{VerifiedInsightAgent, private_router_with_semantic};
+use crate::semantic_search::SemanticRuntime;
 use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, Uri, header},
@@ -14,6 +15,7 @@ const RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
 const CONTEXT: &str = "/api/agent-memory/v1/context";
 const RECORDS: &str = "/api/agent-memory/v1/records";
 const PENDING_QUESTIONS: &str = "/api/agent-memory/v1/pending-questions";
+const SEMANTIC_SEARCH: &str = "/api/agent-memory/v1/semantic-search";
 const RECORDS_PREFIX: &str = "/api/agent-memory/v1/records/";
 const TASKS_PREFIX: &str = "/api/agent-memory/v1/tasks/";
 
@@ -102,6 +104,11 @@ async fn dispatch(pool: PgPool, principal: String, input: Envelope) -> Value {
             "/pending-questions".to_owned(),
             Body::from(input.body.to_string()),
         ),
+        ("POST", SEMANTIC_SEARCH) if uri.query().is_none() && input.body.is_object() => (
+            Method::POST,
+            "/semantic-search".to_owned(),
+            Body::from(input.body.to_string()),
+        ),
         ("POST", path)
             if uri.query().is_none()
                 && input.body.is_object()
@@ -151,7 +158,9 @@ async fn dispatch(pool: PgPool, principal: String, input: Envelope) -> Value {
     request
         .extensions_mut()
         .insert(VerifiedInsightAgent(principal));
-    let Ok(response) = router(pool).oneshot(request).await;
+    let Ok(response) = private_router_with_semantic(pool, SemanticRuntime::default())
+        .oneshot(request)
+        .await;
     let (parts, body) = response.into_parts();
     let Ok(bytes) = to_bytes(body, RESPONSE_LIMIT).await else {
         return error(500, "internal_error");

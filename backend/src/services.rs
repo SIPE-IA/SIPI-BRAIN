@@ -949,6 +949,7 @@ pub(crate) async fn create_record_on(
     .execute(&mut *conn)
     .await?;
     add_revision(conn, &revision, &input.source_ids).await?;
+    crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
     sqlx::query(
         "INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES($1,$2,$3,$4)",
     )
@@ -999,6 +1000,7 @@ async fn create_owned_record(
         let record=id();let revision=Revision{id:id(),record_id:record.clone(),parent_revision_id:None,body_markdown:input.body_markdown,author_id:contributor.clone(),author_agent_id:agent_id,created_at:db::now(),epistemic_kind:input.epistemic_kind};
         sqlx::query("INSERT INTO records(id,wiki_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES($1,$2,$3,$4,$5,$6,$7,1,'active')").bind(&record).bind(&wiki).bind(enum_value(&input.kind)).bind(&input.title).bind(&input.project_id).bind(&input.client_id).bind(&revision.id).execute(&mut *conn).await?;
         add_revision(conn,&revision,&input.source_ids).await?;
+        crate::semantic_index::enqueue_revision_jobs_on(conn,&record,&revision.id).await?;
         sqlx::query("INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES($1,$2,$3,$4)").bind(&contributor).bind(&input.submission_id).bind(hash).bind(&record).execute(&mut *conn).await?;
         event(conn,&wiki,&contributor,"record_created",&record).await?;
         detail_on(conn,&wiki,&record).await
@@ -1245,6 +1247,7 @@ pub async fn propose(
         sqlx::query("INSERT INTO edit_proposals(id,record_id,base_revision_id,proposed_revision_id,submission_id,payload_hash,author_id,created_at,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(&proposal).bind(&record).bind(&input.base_revision_id).bind(&revision.id).bind(&input.submission_id).bind(hash).bind(&user.id).bind(&revision.created_at).bind(if active {"active"}else{"pending"}).execute(&mut *conn).await?;
         if active {
             sqlx::query("UPDATE records SET head_revision_id=$1,generation=$2,state='active' WHERE id=$3").bind(&revision.id).bind(generation).bind(&record).execute(&mut *conn).await?;
+            crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
         } else {
             let open:Option<String>=sqlx::query_scalar("SELECT id FROM edit_conflicts WHERE record_id=$1 AND state='pending'").bind(&record).fetch_optional(&mut *conn).await?;
             let conflict=if let Some(conflict)=open {
@@ -1335,6 +1338,7 @@ pub async fn resolve(
         sqlx::query("UPDATE edit_conflicts SET state='resolved' WHERE id=$1").bind(&conflict).execute(&mut *conn).await?;
         sqlx::query("UPDATE edit_proposals SET state='resolved' WHERE id IN(SELECT proposal_id FROM conflict_candidates WHERE conflict_id=$1)").bind(&conflict).execute(&mut *conn).await?;
         sqlx::query("UPDATE records SET head_revision_id=$1,generation=generation+1,state='active' WHERE id=$2").bind(&revision.id).bind(&record).execute(&mut *conn).await?;
+        crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
         event(conn,&wiki,&user.id,"conflict_resolved",&conflict).await?;
         detail_on(conn,&wiki,&record).await
     })}).await
@@ -2869,6 +2873,7 @@ pub async fn create_company_record(
             .execute(&mut *conn)
             .await?;
             add_revision(conn, &revision, &input.source_ids).await?;
+    crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
             sqlx::query(
                 "INSERT INTO record_submissions(author_id, submission_id, payload_hash, record_id)
                  VALUES($1, $2, $3, $4)",

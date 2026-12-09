@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use sipibrain::{api, auth, config, db, pilot, services};
+use sipibrain::{api, auth, config, db, pilot, semantic_index, semantic_ops, services};
 use std::{
     io::{self, Write},
     net::SocketAddr,
@@ -53,12 +53,41 @@ enum Command {
         #[arg(long)]
         principal: String,
     },
+    /// Private operator commands for semantic index inspection and failed-job retries.
+    SemanticIndex {
+        #[command(subcommand)]
+        action: SemanticIndexAction,
+    },
     /// Serve API and compiled Vue bundle on loopback only.
     Serve {
         #[arg(long, default_value = "127.0.0.1:8080")]
         bind: SocketAddr,
         #[arg(long, default_value = "frontend/dist")]
         static_dir: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum SemanticIndexAction {
+    /// List eligible records not yet ready in the given wiki and profile (read-only).
+    Status {
+        #[arg(long)]
+        wiki_id: String,
+        #[arg(long)]
+        profile_id: String,
+        #[arg(long)]
+        operator: Option<String>,
+    },
+    /// Requeue a failed job for the current active revision of a record.
+    Retry {
+        #[arg(long)]
+        record_id: String,
+        #[arg(long, default_value = semantic_index::DEFAULT_PROFILE_ID)]
+        profile_id: String,
+        #[arg(long)]
+        revision_id: Option<String>,
+        #[arg(long)]
+        operator: Option<String>,
     },
 }
 
@@ -172,6 +201,65 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .map_err(|_| "Global approver designation rejected.")?;
             println!("Global publication approver designated.");
         }
+        Command::SemanticIndex { action } => match action {
+            SemanticIndexAction::Status {
+                wiki_id,
+                profile_id,
+                operator,
+            } => {
+                let op = operator
+                    .or_else(|| std::env::var("SIPIBRAIN_OPERATOR").ok())
+                    .unwrap_or_default();
+                let report =
+                    semantic_ops::semantic_index_status(&pool, &op, &wiki_id, &profile_id)
+                        .await
+                        .map_err(|e| match e.0 {
+                            sipibrain::models::ErrorCode::Forbidden => {
+                                "Operator authorization required.".to_owned()
+                            }
+                            sipibrain::models::ErrorCode::NotFound => {
+                                "Wiki or semantic profile not found.".to_owned()
+                            }
+                            _ => "Semantic index status check failed.".to_owned(),
+                        })?;
+                let json = serde_json::to_string(&report)
+                    .map_err(|_| "Failed serializing semantic index status.".to_owned())?;
+                println!("{json}");
+            }
+            SemanticIndexAction::Retry {
+                record_id,
+                profile_id,
+                revision_id,
+                operator,
+            } => {
+                let op = operator
+                    .or_else(|| std::env::var("SIPIBRAIN_OPERATOR").ok())
+                    .unwrap_or_default();
+                let res = semantic_ops::semantic_index_retry(
+                    &pool,
+                    &op,
+                    &record_id,
+                    &profile_id,
+                    revision_id.as_deref(),
+                )
+                .await
+                .map_err(|e| match e.0 {
+                    sipibrain::models::ErrorCode::Forbidden => {
+                        "Operator authorization required.".to_owned()
+                    }
+                    sipibrain::models::ErrorCode::NotFound => {
+                        "Record or semantic profile not found.".to_owned()
+                    }
+                    sipibrain::models::ErrorCode::ConflictChanged => {
+                        "Revision is obsolete or already ready; retry rejected.".to_owned()
+                    }
+                    _ => "Record is ineligible for semantic retry.".to_owned(),
+                })?;
+                let json = serde_json::to_string(&res)
+                    .map_err(|_| "Failed serializing semantic index retry result.".to_owned())?;
+                println!("{json}");
+            }
+        },
         Command::Serve { bind, static_dir } => {
             let listener = tokio::net::TcpListener::bind(bind)
                 .await
