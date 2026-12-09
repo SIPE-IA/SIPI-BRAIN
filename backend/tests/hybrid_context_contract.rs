@@ -365,6 +365,14 @@ async fn sc003_and_sc004_web_hybrid_context_coverage_latency_and_graceful_degrad
     .await
     .unwrap();
 
+    // Warm up persistent worker once (matching semantic_web_contract.rs).
+    let _ = client
+        .post(
+            "/api/wikis/insight/hybrid-context",
+            json!({"query": "warmup", "max_hops": 1, "limit": 3}),
+        )
+        .await;
+
     // SC-003: Evaluate all 10 cross-component hybrid queries on Web channel.
     let mut passed = 0usize;
     let mut latencies_ms = Vec::with_capacity(corpus.hybrid_queries.len());
@@ -606,6 +614,22 @@ async fn sc003_and_sc004_agent_private_hybrid_context_coverage_isolation_and_dis
         isolated_eval_mode: true,
     };
     let private_router = private_router_with_semantic(f.client.pool.clone(), eval_runtime);
+
+    // Warm up persistent worker once (matching semantic_agent_contract.rs).
+    let _ = send_private(
+        &private_router,
+        Some("insight"),
+        "POST",
+        "/hybrid-context",
+        Some(json!({
+            "client_id": "client-a",
+            "project_id": "project-a",
+            "query": "warmup",
+            "max_hops": 1,
+            "limit": 3
+        })),
+    )
+    .await;
 
     // Evaluate all 10 hybrid queries on the private agent channel.
     let mut passed = 0usize;
