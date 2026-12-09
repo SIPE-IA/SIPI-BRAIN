@@ -122,3 +122,13 @@ Auditoría adversaria independiente ejecutada sobre `backend/src/insight_memory.
   - `backend/tests/local_memory_stdio.rs`: **2/2 PASS**.
   - `backend/tests/semantic_agent_contract.rs`: **3/3 PASS** y `backend/tests/semantic_web_contract.rs`: **2/2 PASS**.
 - **Estado de cierre constitucional:** **Cierre constitucional pendiente** (requiere evidencia real de intercambio mediado permitido y denegado de `001/T038`). Convenciones transversales de la `005` en LLMwiki registradas en `AGENTS.md`.
+
+
+## Integración controlada en `sipe-sipi-insight` (T017, T019, T021, T024, T026, T028 — 2026-12-09)
+
+Completadas en `C:\Users\kfernandez\projects\sipe-sipi-insight\apps\agents\sipi-insight` (rama `dev/ftr-sipi-insight`) siguiendo TDD estricto (**RED** `3 failed, 6 passed` → **GREEN** `27 passed` en `6.00 s`, preservando la verificación de capas hexagonales `test_capas_sin_imports_hacia_afuera`):
+
+- **HU3 (`T017`, `T019`)**: `application/agent.py` valida toda procedencia de antecedentes (`record_id`, `revision_id`, `source_ids` no vacíos, `epistemic_kind IN ('decision', 'verified_fact')`), rechaza antecedentes sin respaldo verificable antes de invocar al modelo y propaga las referencias verificadas (`Referencias verificadas: ...`) al RFD sin alterar el flujo legado.
+- **HU4 (`T021`, `T024`)**: `application/tools.py`, `application/agent.py` e `infrastructure/llmwiki/__init__.py` incorporan `context_bundle()`, `record_citation()`, `update_revision()` (`POST /records/{id}/revisions`) y `save_pending_question()` (`POST /pending-questions`), manteniendo las preguntas pendientes y las decisiones en disputa (con fuentes originales y contradictorias) estrictamente separadas de los hechos confirmados.
+- **HU5 (`T026`, `T028`)**: `infrastructure/llm_cli/__init__.py` (`UsageEvidence`, `extract_cli_usage`, `aggregate_usage`, `ClaudeBrain.last_usage`), `infrastructure/llmwiki/__init__.py` (`record_usage`) e `infrastructure/api/__init__.py` correlacionan modelos efectivamente observados y tokens no solapados exclusivamente desde el host (sin exponer `PUT /tasks/{task_id}/usage` como herramienta del modelo, sin tomar el modelo solicitado como observado y dejando `total_tokens = None` ante captura ausente o parcial).
+- **Pendientes restantes de la 005 (`4/35`)**: puerta externa formal `PA1` (`T032`–`T033`), aceptación `CA5` completa con SIPI Insight real (`T034`) y cierre constitucional dependiente de `001/T038` (`T035`).
