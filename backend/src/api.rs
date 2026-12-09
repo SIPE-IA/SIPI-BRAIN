@@ -97,6 +97,18 @@ pub async fn application_full(
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
     semantic: SemanticRuntime,
 ) -> Result<Router, String> {
+    application_with_nexus_exchange(pool, origin, static_dir, catalog, vault, semantic, None).await
+}
+
+pub async fn application_with_nexus_exchange(
+    pool: PgPool,
+    origin: &str,
+    static_dir: &Path,
+    catalog: Catalog,
+    vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
+    semantic: SemanticRuntime,
+    nexus_exchange: Option<crate::nexus_exchange::NexusExchangeRuntime>,
+) -> Result<Router, String> {
     if !static_dir.is_dir() || !static_dir.join("index.html").is_file() {
         return Err("Static directory must contain index.html.".into());
     }
@@ -110,6 +122,8 @@ pub async fn application_full(
         origins.push(dev_origin);
     }
     let insight_memory = crate::insight_memory::router(pool.clone());
+    let nexus_exchange_router = nexus_exchange
+        .map(|runtime| crate::nexus_exchange::router(pool.clone(), runtime));
     let state = AppState {
         pool,
         origins: Arc::new(origins),
@@ -196,6 +210,11 @@ pub async fn application_full(
         .layer(sessions)
         .with_state(state)
         .nest("/agent-memory/v1", insight_memory);
+    let api = if let Some(nexus_router) = nexus_exchange_router {
+        api.nest("/nexus-exchange/v1", nexus_router)
+    } else {
+        api
+    };
     Ok(Router::new()
         .route("/api", any(not_found))
         .nest("/api", api)
