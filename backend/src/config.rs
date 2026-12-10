@@ -36,22 +36,35 @@ pub fn validate_bind(bind: SocketAddr) -> Result<(), String> {
 
 pub fn origin(bind: SocketAddr) -> Result<String, String> {
     let origin = std::env::var("SIPIBRAIN_ORIGIN").unwrap_or_else(|_| format!("http://{bind}"));
+    validate_origin(&origin)?;
+    Ok(origin)
+}
+
+/// A remote host is only accepted over `https`: the listener stays on loopback and a
+/// TLS proxy in front of it publishes that origin.
+pub fn validate_origin(origin: &str) -> Result<(), String> {
     let uri: axum::http::Uri = origin.parse().map_err(|_| "Invalid application origin.")?;
-    if !matches!(uri.scheme_str(), Some("http" | "https"))
-        || !matches!(
-            uri.host(),
-            Some("127.0.0.1" | "[::1]" | "::1" | "localhost")
-        )
+    let local = matches!(
+        uri.host(),
+        Some("127.0.0.1" | "[::1]" | "::1" | "localhost")
+    );
+    let allowed_scheme = match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => local,
+        _ => false,
+    };
+    if !allowed_scheme
+        || uri.host().is_none_or(str::is_empty)
         || uri.path_and_query().is_some_and(|p| p.as_str() != "/")
         || origin.ends_with('/')
         || uri.authority().is_some_and(|a| a.as_str().contains('@'))
     {
         return Err(
-            "Application origin must be an exact local http(s) origin, without a trailing slash."
+            "Application origin must be an exact https origin (http only for loopback), without a trailing slash."
                 .into(),
         );
     }
-    Ok(origin)
+    Ok(())
 }
 
 pub const EXCHANGE_CONNECTION_LIMIT: Duration = Duration::from_secs(3);

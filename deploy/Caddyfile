@@ -1,0 +1,16 @@
+# TLS front end for SIPI Brain. Values come from the Caddy service environment.
+{
+	admin off
+	# No plain HTTP listener, not even a redirect.
+	auto_https disable_redirects
+}
+
+https://{$SIPIBRAIN_HOST} {
+	tls "{$SIPIBRAIN_TLS_CERT}" "{$SIPIBRAIN_TLS_KEY}"
+
+	# Agent and connector channels are loopback-only and must never be reachable from the network.
+	@private path /api/nexus-exchange /api/nexus-exchange/* /api/agent-memory /api/agent-memory/*
+	respond @private 404
+
+	reverse_proxy 127.0.0.1:8080
+}

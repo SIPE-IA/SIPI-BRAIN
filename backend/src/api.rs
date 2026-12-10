@@ -28,6 +28,7 @@ use tower_sessions::{Expiry, Session, SessionManagerLayer, cookie::SameSite};
 
 #[derive(Clone)]
 pub struct AppState {
+    pub login_limiter: Arc<auth::LoginLimiter>,
     pub pool: PgPool,
     pub origins: Arc<Vec<String>>,
     catalog: Catalog,
@@ -132,6 +133,7 @@ pub async fn application_with_nexus_exchange(
     let nexus_exchange_router = nexus_exchange
         .map(|runtime| crate::nexus_exchange::router(pool.clone(), runtime));
     let state = AppState {
+        login_limiter: Default::default(),
         pool,
         origins: Arc::new(origins),
         catalog,
@@ -309,7 +311,14 @@ async fn login(
     payload: Result<Json<LoginInput>, JsonRejection>,
 ) -> Result<Json<SessionState>, ApiError> {
     let input: LoginInput = input(payload)?;
+    if !state
+        .login_limiter
+        .try_attempt(&input.username, std::time::Instant::now())
+    {
+        return Err(ApiError(ErrorCode::TooManyAttempts));
+    }
     let user = auth::authenticate(&state.pool, &input.username, input.password).await?;
+    state.login_limiter.succeeded(&input.username);
     session.cycle_id().await.map_err(auth::session_error)?;
     session
         .insert("user_id", &user.id)

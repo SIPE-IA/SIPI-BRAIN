@@ -1,0 +1,23 @@
+<!-- WinSW template. install.ps1 replaces the __TOKENS__ and writes the result under an ACL. -->
+<service>
+  <id>SIPIBrain</id>
+  <name>SIPI Brain</name>
+  <description>SIPI Brain API and web application (loopback only).</description>
+  <executable>%BASE%\sipibrain.exe</executable>
+  <arguments>serve --bind 127.0.0.1:8080 --static-dir "%BASE%\dist"</arguments>
+  <env name="SIPIBRAIN_ORIGIN" value="__ORIGIN__" />
+  <env name="SIPIBRAIN_DATABASE_URL" value="__DATABASE_URL__" />
+  __NEXUS_ENV__
+  <serviceaccount>
+    <domain>NT AUTHORITY</domain>
+    <user>LocalService</user>
+  </serviceaccount>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="60 sec" />
+  <logpath>__LOG_DIR__</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+</service>

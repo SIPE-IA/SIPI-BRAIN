@@ -19,6 +19,7 @@ import type {
 
 const errorMessages: Record<string, string> = {
   unauthenticated: 'Your session has expired. Sign in again.',
+  too_many_attempts: 'Too many sign-in attempts. Try again in 15 minutes.',
   invalid_request_origin: 'Your session token is invalid. Refresh and try again.',
   forbidden: 'You do not have permission for this action.',
   not_found: 'This resource is unavailable.',

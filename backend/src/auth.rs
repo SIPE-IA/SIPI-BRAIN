@@ -7,7 +7,64 @@ use argon2::{
     password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use sqlx::PgPool;
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tower_sessions::Session;
+
+const LOGIN_ATTEMPTS: usize = 5;
+const LOGIN_WINDOW: Duration = Duration::from_secs(15 * 60);
+
+/// Per-username sign-in throttle. An attempt is counted before the password is checked,
+/// so parallel guesses cannot slip past the limit.
+// shortcut: in memory and per process (a restart clears it), move to the database if there is ever more than one instance.
+#[derive(Default)]
+pub struct LoginLimiter(Mutex<HashMap<String, Vec<Instant>>>);
+
+impl LoginLimiter {
+    pub fn try_attempt(&self, username: &str, now: Instant) -> bool {
+        let mut attempts = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        attempts.retain(|_, times| {
+            times.retain(|t| now.duration_since(*t) < LOGIN_WINDOW);
+            !times.is_empty()
+        });
+        let times = attempts.entry(username.to_owned()).or_default();
+        if times.len() >= LOGIN_ATTEMPTS {
+            return false;
+        }
+        times.push(now);
+        true
+    }
+
+    pub fn succeeded(&self, username: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(username);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_lock_expires_after_the_window_and_success_resets_it() {
+        let limiter = LoginLimiter::default();
+        let start = Instant::now();
+        for _ in 0..LOGIN_ATTEMPTS {
+            assert!(limiter.try_attempt("one", start));
+        }
+        assert!(!limiter.try_attempt("one", start + LOGIN_WINDOW - Duration::from_secs(1)));
+        assert!(limiter.try_attempt("one", start + LOGIN_WINDOW));
+        limiter.succeeded("one");
+        for _ in 0..LOGIN_ATTEMPTS {
+            assert!(limiter.try_attempt("one", start + LOGIN_WINDOW));
+        }
+    }
+}
 
 pub fn session_error(_: tower_sessions::session::Error) -> ApiError {
     ApiError(ErrorCode::InternalError)

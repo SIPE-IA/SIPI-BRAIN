@@ -25,6 +25,7 @@ pub enum ErrorCode {
     SecretNameUnavailable,
     CreationIndeterminate,
     ServiceUnavailable,
+    TooManyAttempts,
 }
 
 #[derive(Debug)]
@@ -74,6 +75,10 @@ impl IntoResponse for ApiError {
             ErrorCode::ServiceUnavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Service temporarily unavailable.",
+            ),
+            ErrorCode::TooManyAttempts => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many sign-in attempts. Try again later.",
             ),
         };
         (

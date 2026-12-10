@@ -258,3 +258,72 @@ async fn accounts_use_salted_phc_hashes_and_inactive_sessions_lose_authority() {
         401
     );
 }
+
+#[test]
+fn only_https_origins_may_be_non_local() {
+    use sipibrain::config::validate_origin;
+    for accepted in [
+        "https://brain.example.internal",
+        "https://brain.example.internal:8443",
+        "https://127.0.0.1",
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+    ] {
+        assert!(validate_origin(accepted).is_ok(), "{accepted}");
+    }
+    for rejected in [
+        "http://brain.example.internal",
+        "https://brain.example.internal/",
+        "https://brain.example.internal/app",
+        "https://user@brain.example.internal",
+        "https://brain.example.internal?x=1",
+        "ftp://brain.example.internal",
+        "brain.example.internal",
+        "",
+    ] {
+        assert!(validate_origin(rejected).is_err(), "{rejected}");
+    }
+}
+
+#[test]
+fn non_loopback_bind_stays_rejected() {
+    assert!(sipibrain::config::validate_bind("0.0.0.0:8080".parse().unwrap()).is_err());
+}
+
+#[tokio::test]
+async fn https_origin_serves_a_secure_cookie() {
+    let mut c = TestClient::new().await;
+    c.router =
+        sipibrain::api::application(c.pool.clone(), "https://brain.example.internal", &c.root)
+            .await
+            .unwrap();
+    assert!(c.session().await.cookie_header.contains("Secure"));
+}
+
+#[tokio::test]
+async fn five_failed_logins_lock_that_username_only() {
+    let mut c = TestClient::new().await;
+    c.session().await;
+    c.seed_accounts().await;
+    // A known and an unknown username must behave the same.
+    for username in ["one", "nobody"] {
+        for _ in 0..5 {
+            let reply = c
+                .post(
+                    "/api/login",
+                    json!({"username":username,"password":"private-wrong-value"}),
+                )
+                .await;
+            assert_eq!(reply.status, 401);
+        }
+        let locked = c
+            .post(
+                "/api/login",
+                json!({"username":username,"password":common::PASSWORD}),
+            )
+            .await;
+        assert_eq!(locked.status, 429);
+        assert_eq!(locked.body["code"], "too_many_attempts");
+    }
+    c.login("admin").await;
+}
