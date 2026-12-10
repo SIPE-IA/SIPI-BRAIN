@@ -53,5 +53,9 @@ name = "nexus_exchange"
 required-features = ["spec001-exchange-contract"]
 
 [[test]]
+name = "nexus_contributions"
+required-features = ["spec001-exchange-contract"]
+
+[[test]]
 name = "private_depthwiki"
 required-features = ["spec001-exchange-contract"]

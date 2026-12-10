@@ -11,6 +11,7 @@
 | [007 — Interfaz de memoria por capas](007-layered-memory-ui/spec.md) | Implementado | `008-integrate-layered-memory-nexus` | Integrada en `main` (`32/32`). | [Tareas (32/32)](007-layered-memory-ui/tasks.md) y [evidencia](007-layered-memory-ui/quickstart.md). |
 | [008 — Detección de agentes desde SIPI Nexus](008-nexus-agent-detection/spec.md) | Implementado | `008-integrate-layered-memory-nexus` | Integrada en `main` (`22/22`), reemplazando «Manage assignments». | [Tareas (22/22)](008-nexus-agent-detection/tasks.md) y [evidencia](008-nexus-agent-detection/quickstart.md). |
 | [009 — Grafo de dependencias técnicas y recuperación híbrida](009-tech-dependency-graph/spec.md) | Implementado | `009-tech-dependency-graph` | Integrada en `main` (`26/26`, `SC-001`–`SC-005`). | [Tareas (26/26)](009-tech-dependency-graph/tasks.md) y [evidencia SC-001–SC-005](009-tech-dependency-graph/quickstart.md). |
+| [010 — Servidor de empresa y memoria compartida](010-company-server-shared-memory/spec.md) | En curso | `010-company-server-shared-memory` | Sin integrar. US1 (acceso por HTTPS) y las reglas de memoria implementadas; el instalador no se ha ejecutado; US2–US5 pendientes. | [Tareas (12/51)](010-company-server-shared-memory/tasks.md) y [evidencia](010-company-server-shared-memory/evidence.md). |
 
 «Publicado» es el estado de la especificación; no implica integración en `main`, publicación remota ni aceptación de la entrega.
 

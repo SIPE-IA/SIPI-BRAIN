@@ -65,6 +65,7 @@ Bloquea US3 y US4.
 - [ ] T020 [US3] Editar desde la CLI (FR-013): `save_contribution` en `backend/src/services.rs` acepta `record_id` y `base_revision_id` (ambos o ninguno) y reutiliza la lógica de `propose`; responde `stored` o `conflict` según `contracts/contributions.md`; pruebas en `backend/tests/nexus_contributions.rs`: dos ediciones sobre la misma versión producen un conflicto con las dos propuestas, y un registro de otra empresa se deniega
 - [ ] T021 [US3] Añadir `POST /contributions` en `backend/src/nexus_exchange.rs` con `verify_connector_bearer`
 - [ ] T022 [US3] Añadir en `backend/src/main.rs` un comando de operador para marcar el compartimento receptor de una empresa, con su prueba en `backend/tests/company_compartments.rs`
+- [X] T050 [US3] Reglas de memoria (FR-030): añadir `GET /memory-rules` en `backend/src/nexus_exchange.rs` según `contracts/contributions.md`, usando las mismas constantes que valida `save_contribution`; pruebas en `backend/tests/nexus_contributions.rs`: respuesta con bearer válido y `401` sin él
 
 ### Brain: permisos, revisión, retirada y conflictos
 
@@ -88,6 +89,7 @@ Bloquea US3 y US4.
 - [ ] T037 [US3] Implementar la cola en `NEXUS: apps/agents/sipi-nexus/src/nexus/infrastructure/store.py`: estado `queued`, máximo 24 h, reintento automático, permiso revalidado antes de entregar, borrado del cuerpo al entregar o vencer, aviso al programador; actualizar el contrato `specs/003-nexus-mcp-memory/contracts/brain-write.md` de Nexus
 - [ ] T038 [US3] Añadir las herramientas `my_contributions`, `withdraw_contribution` y de conflictos, con pruebas en `NEXUS: apps/agents/sipi-nexus/tests/test_mcp.py`
 - [ ] T039 [US3] Publicar en las instrucciones del servidor MCP de Nexus que el agente lea `docs/RFD*.md`, llame a `resolve_project` y envíe resúmenes cortos de decisiones, soluciones y reglas de negocio (nunca conversación completa ni código); añadir en `NEXUS: samples/` un ejemplo de hook de fin de sesión
+- [X] T051 [US3] Añadir la herramienta MCP `memory_rules` en Nexus según `contracts/nexus-mcp.md`, sin copiar las reglas en Nexus, y pedir en las instrucciones del servidor consultarla antes de guardar; pruebas en `NEXUS: apps/agents/sipi-nexus/tests/test_mcp.py`
 
 **Checkpoint**: dos CLI alimentan la misma memoria. Fin de la primera entrega.
 
@@ -121,7 +123,7 @@ Bloquea US3 y US4.
 ## Dependencies
 
 ```text
-Setup → US1 (MVP) → US2 → US3 (Brain: T016–T031 → Nexus: T032–T039)
+Setup → US1 (MVP) → US2 → US3 (Brain: T016–T031, T050 → Nexus: T032–T039, T051)
         Foundational (T003–T004) → US3, US4
 US3 → US4
 US5 depende solo de Foundational y de la búsqueda semántica activa

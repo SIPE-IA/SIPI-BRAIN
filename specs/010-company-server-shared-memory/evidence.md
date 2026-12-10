@@ -16,7 +16,23 @@ Notas:
 - El mensaje de bloqueo del inicio de sesión se añadió en `frontend/src/api.ts`, donde viven los mensajes de error; `LoginView.vue` no cambió.
 - El límite de intentos es por nombre de usuario: alguien en la red puede bloquear 15 minutos una cuenta ajena.
 
+## 2026-12-10 — Reglas de memoria (FR-030, T050, T051)
+
+| Comprobación | Resultado |
+|---|---|
+| Pruebas nuevas antes de implementar, en Brain y Nexus | Fallan |
+| Brain: `nexus_contributions` y `nexus_exchange` (feature `spec001-exchange-contract`) | 4 correctas |
+| Brain: suite sin esa feature | 112 correctas |
+| Nexus: `pytest` y `ruff check` | 291 correctas, sin observaciones |
+
+## 2026-12-10 — Instalación de PostgreSQL y `pgvector` desde el instalador
+
+Código escrito en `deploy/install.ps1` y `deploy/package-pgvector.ps1`. **Sin ninguna comprobación**, ni siquiera de sintaxis.
+
 ## Pendiente
+
+- `memory_rules` con Brain y Nexus ejecutándose a la vez.
+- `deploy/package-pgvector.ps1` y la instalación de PostgreSQL en una máquina sin él.
 
 - `deploy/install.ps1` **no se ha ejecutado**: instalación, permisos, servicios y actualización sobre datos existentes.
 - Escenarios 1, 2 y 4 de `quickstart.md` en un servidor real, desde otro equipo.

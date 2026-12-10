@@ -4,6 +4,7 @@ Se implementan en `sipe-sipi-nexus`. Las herramientas actuales se mantienen.
 
 | Herramienta | Entrada | Salida |
 |---|---|---|
+| `memory_rules` (nueva) | ninguna | las reglas que entrega SIPI Brain (ver `contributions.md`), o `unavailable` si Brain no responde |
 | `resolve_project` (nueva) | `rfd_text` | `{status, company_id, client_id, project_id}` con `status` = `resolved`, `missing_fields` o `conflicting` |
 | `submit_contribution` (ampliada) | lo actual más `kind`, `title` y, al editar, `record_id`, `base_revision_id` | agrega los estados `queued` y `conflict` |
 | `my_contributions` (nueva) | `project_id` | aportes propios con su estado |

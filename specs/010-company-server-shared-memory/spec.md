@@ -151,6 +151,7 @@ Una persona ve el conocimiento agrupado automáticamente por afinidad, para ente
 - **FR-027**: SIPI Nexus DEBE determinar la empresa y el proyecto a partir del RFD ubicado en la carpeta `docs/` del repositorio, extrayendo solo lo esencial. Sin RFD, con un RFD que no los identifique o con varios que se contradigan, no se guarda nada y se avisa al programador. El RFD NO concede permisos: la persona debe tener ya aprobado el acceso a esa empresa.
 - **FR-028**: Si SIPI Brain no responde, SIPI Nexus DEBE conservar lo captado en el servidor un máximo de 24 horas y reintentar automáticamente, sin duplicados. Antes de entregar DEBE comprobar de nuevo el permiso; pasado el plazo, lo elimina y avisa al programador.
 - **FR-026**: La captura automática NO DEBE guardar secretos ni datos innecesarios; si la empresa no puede determinarse con certeza, NO DEBE guardar nada. El programador DEBE poder ver lo capturado y retirarlo.
+- **FR-030**: Un agente DEBE poder consultar, a través de SIPI Nexus, las reglas de memoria vigentes antes de guardar: qué se guarda, qué no se guarda, el tamaño máximo y qué ocurre sin RFD. Las reglas se definen en SIPI Brain y SIPI Nexus solo las entrega; no incluyen datos de ninguna empresa.
 
 **Capas de conocimiento**
 

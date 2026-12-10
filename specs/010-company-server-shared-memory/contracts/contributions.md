@@ -31,6 +31,16 @@
 
 Edición: `record_id` y `base_revision_id` van juntos; el registro debe pertenecer a la misma empresa y proyecto.
 
+## Reglas de memoria
+
+`GET /api/nexus-exchange/v1/memory-rules`, con el mismo bearer del conector (`401` sin él).
+
+```json
+{"saved": ["decision", "note"], "never_saved": ["conversation", "source_code", "secrets"], "max_text_chars": 4000, "requires_rfd": true, "review_status_on_save": "unreviewed"}
+```
+
+`max_text_chars` y `saved` salen de las mismas constantes que validan un aporte. No contiene datos de empresas.
+
 ## Contexto para agentes
 
 Cada versión vigente genera un fragmento en `company_fragments`. Nexus obtiene sus identificadores con `GET /api/nexus-exchange/v1/fragments?company_id=&project_id=`, que devuelve `fragment_id`, `record_id`, `revision_id`, `title` y `review_status`, y los pide por la ruta de proyecciones existente, con los mismos permisos.

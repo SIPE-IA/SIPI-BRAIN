@@ -15,9 +15,9 @@ El proxy responde `404` a `/api/nexus-exchange/*` y `/api/agent-memory/*`.
 
 `deploy/install.ps1`, ejecutado como administrador. Repetible: sirve para instalar y actualizar.
 
-Entrada: nombre DNS, rutas del certificado y la clave. La contraseña de base de datos se pide de forma interactiva.
+Entrada: nombre DNS, rutas del certificado y la clave. La contraseña de base de datos se pide de forma interactiva. Opcionales, para un servidor sin base de datos: `-PostgresInstaller` (PostgreSQL 18.7, SHA-256 fijado) y `-PgVectorZip` (generado con `deploy/package-pgvector.ps1`).
 
-Pasos: comprobar PostgreSQL 18 y `pgvector` 0.8.7 → crear rol y base si faltan → respaldar si ya hay datos → migrar → copiar binario y web → registrar servicios → verificar salud.
+Pasos: instalar PostgreSQL 18 y `pgvector` 0.8.7 si faltan y se entregaron esos archivos (PostgreSQL queda escuchando solo en `localhost`) → comprobar ambos → crear rol y base si faltan → respaldar si ya hay datos → migrar → copiar binario y web → registrar servicios → verificar salud.
 
 Ante un fallo se detiene sin borrar datos. Los secretos quedan en archivos legibles solo por la cuenta del servicio y administradores.
 

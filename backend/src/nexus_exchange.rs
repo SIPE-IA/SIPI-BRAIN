@@ -266,8 +266,13 @@ struct ProjectionHttpResponse {
     delivery: NexusDelivery,
 }
 
+/// Kinds and size of a contribution; the rules agents read and the validation share them.
+pub const CONTRIBUTION_KINDS: [&str; 2] = ["decision", "note"];
+pub const MAX_CONTRIBUTION_CHARS: usize = 4000;
+
 pub(crate) fn router(pool: PgPool, runtime: NexusExchangeRuntime) -> Router {
     Router::new()
+        .route("/memory-rules", get(memory_rules))
         .route("/projections", post(create_projection))
         .route("/receipts", post(submit_receipt))
         .route("/deliveries/{request_id}", get(query_delivery))
@@ -276,6 +281,20 @@ pub(crate) fn router(pool: PgPool, runtime: NexusExchangeRuntime) -> Router {
             post(mark_indeterminate),
         )
         .with_state((pool, runtime))
+}
+
+async fn memory_rules(
+    State((_, runtime)): State<(PgPool, NexusExchangeRuntime)>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    runtime.verify_connector_bearer(&headers)?;
+    Ok(Json(serde_json::json!({
+        "saved": CONTRIBUTION_KINDS,
+        "never_saved": ["conversation", "source_code", "secrets"],
+        "max_text_chars": MAX_CONTRIBUTION_CHARS,
+        "requires_rfd": true,
+        "review_status_on_save": "unreviewed",
+    })))
 }
 
 async fn create_projection(
