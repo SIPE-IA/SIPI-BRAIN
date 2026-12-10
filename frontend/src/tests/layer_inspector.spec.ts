@@ -171,6 +171,12 @@ test('expands LLMWiki company boxes, shows conflicted record detail, empty compa
   await wrapper.findAll('.box-llmwiki')[0].trigger('click')
   await flushPromises()
   expect(wrapper.find('.diagram-frame').exists()).toBe(true)
+  // The detail floats over the map and can be closed.
+  expect(wrapper.find('dialog[open] .inspector-box').exists()).toBe(true)
+  await wrapper.get('dialog .close-inspector').trigger('click')
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  await wrapper.findAll('.box-llmwiki')[0].trigger('click')
+  await flushPromises()
   expect(wrapper.text()).toContain('Empresas autorizadas')
   expect(wrapper.text()).toContain('Política comercial Empresa A')
   expect(wrapper.text()).toContain('Conflicto pendiente')

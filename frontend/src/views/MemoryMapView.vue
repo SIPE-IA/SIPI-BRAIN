@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ApiClient, errorMessage } from '../api'
 import type {
   ActiveSelection,
@@ -28,6 +28,13 @@ const loading = ref(true)
 const error = ref('')
 const activeSelection = ref<ActiveSelection>(null)
 const includeInactive = ref(false)
+const inspector = ref<HTMLDialogElement | null>(null)
+// The native modal brings Esc, focus trapping and the backdrop; test DOMs only know the attribute.
+watch(inspector, (dialog) => {
+  if (!dialog) return
+  if (dialog.showModal) dialog.showModal()
+  else dialog.setAttribute('open', '')
+})
 const showGovernance = ref(false)
 const showContribute = ref(false)
 const contributePreset = ref<{
@@ -174,6 +181,8 @@ function selectGlobal() {
 }
 
 function openContribute(layer: LayerKey, wikiId?: string, companyId?: string) {
+  // The form lives on the page, behind the floating window.
+  activeSelection.value = null
   contributePreset.value = {
     layer,
     wikiId: wikiId ?? agents.value[0]?.wiki_id ?? null,
@@ -272,6 +281,12 @@ onMounted(loadMap)
       </p>
 
       <div v-else class="agents-grid">
+        <!-- Each layer is explained once here instead of inside every box. -->
+        <div class="layer-legend">
+          <div><strong>Agente</strong></div>
+          <div class="legend-company"><strong>LLMWiki</strong><small>{{ ruleSummary('llmwiki_company') }}</small></div>
+          <div class="legend-private"><strong>DepthWiki privado</strong><small>{{ ruleSummary('depthwiki_private') }}</small></div>
+        </div>
         <div
           v-for="agent in agents"
           :key="agent.wiki_id"
@@ -281,8 +296,8 @@ onMounted(loadMap)
           <!-- Row 1: Agent Identity + Connection Type + Port Box -->
           <div class="box-agent">
             <strong class="box-title">{{ agent.agent_name }}</strong>
-            <span class="box-caption">
-              {{ connectionTypeLabel(agent.connection_type) }} · {{ agent.agent_id }} ·
+            <span class="box-caption" :title="agent.agent_id">
+              {{ connectionTypeLabel(agent.connection_type) }},
               {{ agent.port !== null ? `Puerto ${agent.port}` : 'Sin puerto configurado' }}
             </span>
             <span
@@ -293,8 +308,6 @@ onMounted(loadMap)
               {{ statusBadgeLabel(agent.nexus_status) }}
             </span>
           </div>
-
-          <div class="connector-solid" aria-hidden="true">↓</div>
 
           <!-- Row 2: LLMWiki Box with company compartments -->
           <button
@@ -322,10 +335,7 @@ onMounted(loadMap)
                 {{ company.display_name }}
               </span>
             </span>
-            <small class="box-rule">{{ ruleSummary('llmwiki_company') }}</small>
           </button>
-
-          <div class="connector-solid" aria-hidden="true">↓</div>
 
           <!-- Row 3: DepthWiki privado Box -->
           <button
@@ -338,10 +348,7 @@ onMounted(loadMap)
           >
             <strong class="box-title">DepthWiki privado</strong>
             <span class="box-caption">Experiencias locales</span>
-            <small class="box-rule">{{ ruleSummary('depthwiki_private') }}</small>
           </button>
-
-          <div class="connector-dashed" aria-hidden="true">↕</div>
         </div>
       </div>
 
@@ -362,212 +369,121 @@ onMounted(loadMap)
       </button>
 
       <p class="nexus-caption">
-        SIPI Nexus controla el registro y la aprobación; las flechas discontinuas representan transferencia autorizada.
+        SIPI Nexus controla el registro y la aprobación de lo que pasa a la capa global.
       </p>
     </div>
 
-    <!-- Single Contextual Inspection Box below the fixed map -->
-    <LayerInspectorPanel
+    <!-- Floating window with the detail of the box that was clicked -->
+    <dialog
       v-if="activeSelection"
-      :api="api"
-      :selection="activeSelection"
-      :agents="agents"
-      :rules="rules"
-      :global-summary="globalSummary"
-      @select-company="selectCompany"
-      @open-wiki="wikiId => emit('open-wiki', wikiId)"
-      @request-contribute="openContribute"
-      @refresh-map="loadMap"
-    />
+      ref="inspector"
+      class="inspector-dialog"
+      :data-kind="activeSelection.kind"
+      aria-label="Detalle del cuadro seleccionado"
+      @close="activeSelection = null"
+      @click.self="activeSelection = null"
+    >
+      <div class="inspector-window">
+        <div class="window-bar">
+          <button type="button" class="close-inspector" @click="activeSelection = null">Cerrar</button>
+        </div>
+        <LayerInspectorPanel
+          :api="api"
+          :selection="activeSelection"
+          :agents="agents"
+          :rules="rules"
+          :global-summary="globalSummary"
+          @select-company="selectCompany"
+          @open-wiki="wikiId => emit('open-wiki', wikiId)"
+          @request-contribute="openContribute"
+          @refresh-map="loadMap"
+        />
+      </div>
+    </dialog>
   </section>
 </template>
 
 <style scoped>
-.memory-map-workspace {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-.map-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-.map-toolbar h2 {
-  margin: 0 0 0.2rem;
-}
-.map-lead {
-  margin: 0;
-  color: #425a6c;
-  font-size: 0.92rem;
-}
-.toolbar-actions {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.inactive-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-weight: 600;
-  font-size: 0.9rem;
-  color: #294554;
-  padding: 0.35rem 0.6rem;
-  border: 1px solid #cbd6dd;
-  border-radius: 6px;
-  background: #f8fafb;
-}
-.inactive-toggle input {
-  width: auto;
-}
-.agent-column.is-readonly .box-agent {
-  background: #f2f4f6;
-  border-style: dashed;
-}
-.status-badge {
-  display: inline-block;
-  margin-top: 0.3rem;
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-.badge-unavailable {
-  background: #fff3d6;
-  color: #7c5407;
-}
-.badge-readonly {
-  background: #e9eef2;
-  color: #465864;
-}
-.diagram-frame {
-  border: 2px solid #c3d3e0;
-  border-radius: 12px;
-  background: #ffffff;
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-.agents-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 1rem;
-  align-items: stretch;
-}
-.agent-column {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-}
+.memory-map-workspace { display: flex; flex-direction: column; gap: 1.25rem; }
+.map-toolbar { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; }
+.map-toolbar h2 { margin: 0 0 0.25rem; font-size: 1.5rem; line-height: 2rem; letter-spacing: -0.015em; }
+.map-lead { margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 52ch; }
+.toolbar-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.toolbar-actions button { font-size: 0.875rem; min-height: 38px; }
+.inactive-toggle { display: inline-flex; align-items: center; gap: 0.45rem; font-weight: 400; font-size: 0.875rem; color: var(--muted); margin-right: 0.5rem; }
+.inactive-toggle input { width: 1.05rem; height: 1.05rem; min-width: auto; min-height: auto; }
+
+.diagram-frame { display: flex; flex-direction: column; }
+.agents-grid { border: 1px solid var(--divider); border-bottom: 0; border-radius: 14px 14px 0 0; overflow: hidden; }
+.agent-column,
+.layer-legend { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr); }
+.layer-legend { align-items: stretch; background: #f8f9fb; }
+.layer-legend div { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.8rem 1rem; border-top: 4px solid transparent; }
+.layer-legend .legend-company { border-top-color: var(--layer-company); }
+.layer-legend .legend-private { border-top-color: var(--layer-private); }
+.layer-legend strong { font-size: 0.95rem; }
+.layer-legend small { font-size: 0.78rem; line-height: 1.4; }
+.agent-column { border-top: 1px solid var(--divider); }
+
 .box-agent,
 .box-llmwiki,
-.box-private,
-.box-global {
-  border-radius: 10px;
-  padding: 0.85rem 0.9rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  text-align: center;
-  width: 100%;
-  font: inherit;
-}
-.box-agent {
-  border: 2px solid #5c7285;
-  background: #f5f8fa;
-  color: #172b37;
-}
-.box-llmwiki {
-  border: 2px solid #3c79b0;
-  background: #edf5fc;
-  color: #123352;
-  cursor: pointer;
-}
-.box-private {
-  border: 2px solid #2e846b;
-  background: #ecf8f3;
-  color: #124234;
-  cursor: pointer;
-}
-.box-global {
-  border: 2px solid #247864;
-  background: #e9f6f2;
-  color: #103d32;
-  cursor: pointer;
-}
-.box-llmwiki:hover,
-.box-private:hover,
-.box-global:hover {
-  filter: brightness(0.97);
-}
-.box-llmwiki:focus-visible,
-.box-private:focus-visible,
-.box-global:focus-visible {
-  outline: 3px solid #133b56;
-  outline-offset: 2px;
-}
+.box-private { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 0.15rem; padding: 0.65rem 1rem; min-height: 62px; text-align: left; line-height: 1.35; }
+.box-llmwiki,
+.box-private { border: 0; border-left: 1px solid var(--divider); border-radius: 0; background: transparent; color: var(--ink); width: 100%; font-weight: 400; transition: background-color 120ms; }
+.box-llmwiki:hover:not(:disabled),
 .box-llmwiki.active,
+.box-llmwiki[aria-pressed="true"] { background: #ebf0fd; }
+.box-private:hover:not(:disabled),
 .box-private.active,
-.box-global.active {
-  box-shadow: 0 0 0 3px #133b56;
-}
-.box-title {
-  font-size: 1rem;
-}
-.box-caption {
-  font-size: 0.85rem;
-  color: #365061;
-}
-.box-rule {
-  font-size: 0.78rem;
-  color: #466071;
-}
-.company-slots {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  margin-top: 0.25rem;
-}
-.company-slot {
-  border-top: 1px solid #96b9d8;
-  padding-top: 0.2rem;
-  font-size: 0.84rem;
-  font-weight: 600;
-}
-.connector-solid {
-  text-align: center;
-  color: #5c7285;
-  font-weight: 700;
-  line-height: 1.1;
-  padding: 0.15rem 0;
-}
-.connector-dashed {
-  text-align: center;
-  color: #247864;
-  font-weight: 700;
-  border-left: 2px dashed #247864;
-  width: 0;
-  margin: 0.15rem auto 0;
-  padding-left: 0.35rem;
-  line-height: 1.2;
-}
-.nexus-caption {
-  margin: 0.25rem 0 0;
-  text-align: center;
-  font-size: 0.82rem;
-  color: #486070;
-}
-.empty-agents-box {
-  border: 1.5px dashed #8fa5b8;
-  border-radius: 8px;
-  padding: 0.9rem;
-  text-align: center;
-  color: #465f70;
-  margin: 0;
+.box-private[aria-pressed="true"] { background: #e6f4f1; }
+.box-llmwiki:focus-visible,
+.box-private:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.box-title { font-size: 0.95rem; }
+.box-caption { font-size: 0.8rem; color: var(--muted); }
+/* The column header already names the layer; the cell keeps the text for screen readers. */
+.box-llmwiki .box-title,
+.box-private .box-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.box-llmwiki,
+.box-private { position: relative; }
+.company-slots { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem; }
+.company-slot { background: var(--layer-company); color: #fff; border-radius: 6px; padding: 0.1rem 0.55rem; font-size: 0.8rem; font-weight: 500; }
+
+.agent-column.is-readonly .box-agent { background: #f2f4f6; color: var(--muted); }
+.status-badge { display: inline-block; margin-top: 0.2rem; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+.badge-unavailable { background: var(--warning-bg); color: var(--warning-ink); }
+.badge-readonly { background: var(--disabled-bg); color: var(--muted); }
+
+.box-global { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; width: 100%; padding: 1.2rem 1rem 1.3rem; border: 0; border-radius: 0 0 14px 14px; background: var(--layer-global); color: #fff; text-align: left; font-weight: 400; }
+.box-global:hover:not(:disabled),
+.box-global[aria-pressed="true"] { background: #213461; }
+.box-global .box-title { font-size: 1.15rem; }
+.box-global .box-caption { color: #fff; font-size: 0.875rem; }
+.box-global .box-rule { color: #b9c5e0; font-size: 0.8rem; max-width: 80ch; }
+.nexus-caption { margin: 0.75rem 0 0; font-size: 0.8rem; color: var(--muted); }
+.empty-agents-box { border: 1px dashed #8fa5b8; border-radius: 14px 14px 0 0; padding: 1.25rem; color: var(--muted); margin: 0; }
+
+.inspector-dialog { --layer: var(--layer-company); width: min(820px, 94vw); max-height: 86vh; padding: 0; border: 0; border-top: 6px solid var(--layer); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 70px rgb(10 20 45 / 35%); }
+.inspector-dialog[data-kind="private"] { --layer: var(--layer-private); }
+.inspector-dialog[data-kind="global"] { --layer: var(--layer-global); }
+.inspector-dialog::backdrop { background: rgb(14 24 48 / 55%); backdrop-filter: blur(3px); }
+.inspector-dialog[open] { animation: window-in 160ms ease-out; }
+@keyframes window-in { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
+@media (prefers-reduced-motion: reduce) { .inspector-dialog[open] { animation: none; } }
+.inspector-window { padding: 0 1.75rem 1.75rem; }
+.window-bar { position: sticky; top: 0; z-index: 1; display: flex; justify-content: flex-end; height: 0; }
+.inspector-window :deep(button) { white-space: nowrap; flex-shrink: 0; }
+.close-inspector { margin-top: 0.9rem; height: 36px; min-height: 36px; font-size: 0.875rem; background: var(--surface); }
+
+@media (max-width: 650px) {
+  .agent-column,
+  .layer-legend { grid-template-columns: minmax(0, 1fr); }
+  .layer-legend > div:first-child { display: none; }
+  .box-llmwiki,
+  .box-private { border-left: 4px solid var(--layer-company); }
+  .box-private { border-left-color: var(--layer-private); }
+  .box-llmwiki .box-title,
+  .box-private .box-title { position: static; width: auto; height: auto; clip-path: none; }
+  .agent-column { border-top-width: 6px; }
+  .inspector-window { padding: 0 1rem 1rem; }
 }
 </style>

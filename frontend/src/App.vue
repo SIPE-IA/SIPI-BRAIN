@@ -156,20 +156,25 @@ onMounted(initialize)
 </template>
 
 <style scoped>
-.shell { max-width: 1100px; margin: auto; padding: 32px; }
+.shell { max-width: 1120px; margin: auto; padding: 24px 32px; }
 header {
   display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
-  padding-bottom: 16px; border-bottom: 1px solid var(--divider);
+  padding-bottom: 8px;
 }
 header p { margin: 0; color: var(--muted); }
-header .brand { margin: 0; color: var(--ink); font-size: 20px; line-height: 28px; font-weight: 600; }
+header .brand { margin: 0; color: var(--ink); font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; }
 .eyebrow, .account { color: var(--muted); font-size: 14px; line-height: 20px; }
 .account { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .account button { flex: 0 0 auto; }
-main { padding: 16px 0; min-height: 350px; }
-.workspace-nav { flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+main { padding: 8px 0 16px; min-height: 350px; }
+.workspace-nav { flex-wrap: wrap; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid var(--divider); }
+.workspace-nav button {
+  border: 0; border-bottom: 3px solid transparent; border-radius: 0; margin-bottom: -1px;
+  background: transparent; color: var(--muted);
+}
+.workspace-nav button:hover:not(:disabled) { background: transparent; color: var(--ink); }
 .workspace-nav button[aria-pressed="true"] {
-  font-weight: 600; text-decoration: underline; text-underline-offset: 4px;
+  background: transparent; color: var(--ink); font-weight: 600; border-bottom-color: var(--accent);
 }
 .assigned-list li { min-width: 0; padding: 8px; }
 .assigned-list button { width: 100%; text-align: left; }

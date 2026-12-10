@@ -18,7 +18,10 @@
 }
 
 :root {
-  --canvas: #f5f7fc;
+  --canvas: #eef1f5;
+  --layer-company: #2b50c8;
+  --layer-private: #0f766e;
+  --layer-global: #14213d;
   --surface: #fff;
   --ink: #142344;
   --muted: #51617c;
@@ -57,11 +60,11 @@ input, select, textarea {
   border-radius: var(--control-radius); background: var(--surface); color: var(--ink);
 }
 button {
-  cursor: pointer; border: 1px solid var(--accent); color: var(--accent); background: var(--surface);
+  cursor: pointer; border: 1px solid #c3cde0; color: var(--accent); background: var(--surface);
   padding: 8px 12px; border-radius: var(--control-radius); font-weight: 500; overflow-wrap: anywhere;
 }
 button:hover:not(:disabled), button[aria-pressed="true"] { background: var(--selected); }
-button[type="submit"], .primary { background: var(--accent); color: var(--surface); }
+button[type="submit"], .primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
 button[type="submit"]:hover:not(:disabled), .primary:hover:not(:disabled) { background: var(--accent-hover); }
 button:disabled, input:disabled, select:disabled {
   background: var(--disabled-bg); color: var(--muted); border-color: var(--input-border); cursor: not-allowed;
