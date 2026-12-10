@@ -28,6 +28,18 @@ Suite completa: 124 del backend y 45 del frontend correctas. Con SIPI Brain en e
 
 Observación: los registros de Fresenius, empresa médica, quedan en «Comercio» porque se clasifica la lógica de cada registro (pedidos, inventario), no el rubro de la empresa.
 
+## 2026-12-10 — Sector por rubro de empresa
+
+| Comprobación | Resultado |
+|---|---|
+| Pruebas nuevas antes de implementar | Fallan |
+| Backend: suite completa | 128 correctas |
+| Backend: `nexus_contributions`, `nexus_exchange` | 6 correctas |
+| Frontend: `typecheck`, pruebas y compilación | 46 correctas |
+| `haiku` con 20 empresas ficticias | 18/20 (90 %); los dos fallos son sinónimos («Hotelería», «Transporte y logística»); 3,8 s por empresa |
+
+En ejecución, consultado por la API web: los 5 registros de Fresenius quedaron en «Salud» y el registro de `company-a` quedó sin clasificar.
+
 ## Pendiente
 
 - Los textos de evaluación son cortos y claros; con documentos reales el acierto puede bajar.
