@@ -3,6 +3,7 @@
 <#
 .SYNOPSIS
   Installs or updates SIPI Brain and its HTTPS proxy as Windows services. Safe to run again.
+  With -PostgresInstaller and -PgVectorZip it also installs PostgreSQL 18 and pgvector when missing.
 .NOTES
   Build first: cargo build --release --manifest-path backend/Cargo.toml; npm --prefix frontend run build
 #>
@@ -14,6 +15,8 @@ param(
     [Parameter(Mandatory)][string]$CaddyZip,
     [Parameter(Mandatory)][string]$WinSWExe,
     [string]$NexusExchangeConfig,
+    [string]$PostgresInstaller,
+    [string]$PgVectorZip,
     [string]$InstallDir = "$env:ProgramData\SIPIBrain",
     [string]$PostgresBin = "$env:ProgramFiles\PostgreSQL\18\bin",
     [string]$Database = 'sipibrain'
@@ -22,6 +25,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $CaddySha256 = 'ad93112d335ee687100c4c9f11bced16ca590377976b7fe7883882b9e797e472'
 $WinSWSha256 = '77bc980a0ad882ada588d7682ad4281fcdf4a540e6dd599e35d3a28d1f622448'
+$PostgresSha256 = '9ee23b8c189ea41d04c7b65d71cdaead1ed09255ebf038cc6b36e0d1d40b5980'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $binary = Join-Path $repo 'backend\target\release\sipibrain.exe'
@@ -52,13 +56,50 @@ function New-Password {
     return -join ($bytes | ForEach-Object { $_.ToString('x2') })
 }
 
+function Read-Secret([string]$Prompt) {
+    $secure = Read-Host $Prompt -AsSecureString
+    return (New-Object Net.NetworkCredential('', $secure)).Password
+}
+
+# The password goes in a temporary option file, never on the command line.
+function Install-Postgres([string]$Password) {
+    $options = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+    try {
+        $lines = @(
+            'mode=unattended',
+            'unattendedmodeui=none',
+            "prefix=$(Split-Path -Parent $PostgresBin)",
+            'serverport=5432',
+            'disable-components=pgAdmin,stackbuilder',
+            "superpassword=$Password"
+        )
+        [IO.File]::WriteAllLines($options, [string[]]$lines)
+        $process = Start-Process -FilePath $PostgresInstaller -ArgumentList '--optionfile', "`"$options`"" -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Installing PostgreSQL failed (exit code $($process.ExitCode))." }
+    }
+    finally {
+        Remove-Item -LiteralPath $options -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Stop-IfPresent([string]$Name) {
     $service = Get-Service -Name $Name -ErrorAction SilentlyContinue
     if ($service -and $service.Status -ne 'Stopped') { Stop-Service -Name $Name -Force }
 }
 
 Write-Host '1/7 Checking inputs...'
-foreach ($path in @($binary, (Join-Path $dist 'index.html'), $CertificatePath, $KeyPath, $CaddyZip, $WinSWExe, $psql, $pgDump)) {
+$needsPostgres = -not (Test-Path -LiteralPath $psql)
+$required = @($binary, (Join-Path $dist 'index.html'), $CertificatePath, $KeyPath, $CaddyZip, $WinSWExe)
+if ($needsPostgres) {
+    if (-not $PostgresInstaller -or -not $PgVectorZip) {
+        throw "PostgreSQL 18 was not found in $PostgresBin. Pass -PostgresInstaller and -PgVectorZip to install it."
+    }
+} else {
+    $required += $psql, $pgDump
+}
+if ($PostgresInstaller) { $required += $PostgresInstaller }
+if ($PgVectorZip) { $required += $PgVectorZip }
+foreach ($path in $required) {
     if (-not (Test-Path -LiteralPath $path)) { throw "Missing required file: $path" }
 }
 if ($NexusExchangeConfig -and -not (Test-Path -LiteralPath $NexusExchangeConfig)) {
@@ -67,14 +108,32 @@ if ($NexusExchangeConfig -and -not (Test-Path -LiteralPath $NexusExchangeConfig)
 if ((Get-FileHash -LiteralPath $CaddyZip -Algorithm SHA256).Hash -ne $CaddySha256) { throw 'Caddy archive does not match the pinned SHA-256.' }
 if ((Get-FileHash -LiteralPath $WinSWExe -Algorithm SHA256).Hash -ne $WinSWSha256) { throw 'WinSW does not match the pinned SHA-256.' }
 
-$secure = Read-Host 'Password of the PostgreSQL "postgres" user' -AsSecureString
-$env:PGPASSWORD = (New-Object Net.NetworkCredential('', $secure)).Password
+if ($PostgresInstaller -and (Get-FileHash -LiteralPath $PostgresInstaller -Algorithm SHA256).Hash -ne $PostgresSha256) {
+    throw 'PostgreSQL installer does not match the pinned SHA-256.'
+}
+
+if ($needsPostgres) {
+    $env:PGPASSWORD = Read-Secret 'Choose a password for the new PostgreSQL "postgres" user'
+    if (-not $env:PGPASSWORD -or $env:PGPASSWORD -cne (Read-Secret 'Repeat it')) { throw 'The passwords are empty or do not match.' }
+} else {
+    $env:PGPASSWORD = Read-Secret 'Password of the PostgreSQL "postgres" user'
+}
 try {
     Write-Host '2/7 Checking PostgreSQL and pgvector...'
-    if ([int](Invoke-Sql 'SHOW server_version_num;') -lt 180000) { throw 'PostgreSQL 18 is required.' }
-    if ((Invoke-Sql "SELECT default_version FROM pg_available_extensions WHERE name = 'vector';") -ne '0.8.7') {
-        throw 'pgvector 0.8.7 is required.'
+    if ($needsPostgres) {
+        Write-Host '    Installing PostgreSQL 18 (takes a few minutes)...'
+        Install-Postgres $env:PGPASSWORD
+        # The installer listens on every interface; only this machine needs the database.
+        Invoke-Sql "ALTER SYSTEM SET listen_addresses = 'localhost';" | Out-Null
+        Restart-Service -Name 'postgresql-x64-18'
     }
+    if ([int](Invoke-Sql 'SHOW server_version_num;') -lt 180000) { throw 'PostgreSQL 18 is required.' }
+    $vectorQuery = "SELECT default_version FROM pg_available_extensions WHERE name = 'vector';"
+    if ((Invoke-Sql $vectorQuery) -ne '0.8.7' -and $PgVectorZip) {
+        Write-Host '    Installing pgvector 0.8.7...'
+        Expand-Archive -LiteralPath $PgVectorZip -DestinationPath (Split-Path -Parent $PostgresBin) -Force
+    }
+    if ((Invoke-Sql $vectorQuery) -ne '0.8.7') { throw 'pgvector 0.8.7 is required. Pass -PgVectorZip.' }
 
     Write-Host '3/7 Preparing database and roles...'
     $migratorPassword = New-Password
