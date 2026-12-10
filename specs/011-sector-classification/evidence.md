@@ -22,6 +22,12 @@ Las pruebas de esta tabla usaban un Ollama simulado.
 | `qwen2.5-coder:1.5b` (local) | 29/50 (58 %) | 1,7 s (peor 9,1 s) | No cumple SC-002 (80 %) |
 | `haiku` (CLI de Claude) | 50/50 (100 %) | 3,9 s (peor 5,4 s) | Elegido |
 
+## 2026-12-10 — En ejecución con Haiku
+
+Suite completa: 124 del backend y 45 del frontend correctas. Con SIPI Brain en ejecución se clasificaron los 6 registros existentes sin quedar pendientes (consultado por la API web): 1 en «Banca y finanzas», 3 en «Comercio» y 2 sin clasificar.
+
+Observación: los registros de Fresenius, empresa médica, quedan en «Comercio» porque se clasifica la lógica de cada registro (pedidos, inventario), no el rubro de la empresa.
+
 ## Pendiente
 
 - Los textos de evaluación son cortos y claros; con documentos reales el acierto puede bajar.
