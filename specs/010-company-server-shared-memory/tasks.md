@@ -18,7 +18,7 @@
 
 Bloquea US3 y US4.
 
-- [ ] T003 Crear `backend/migrations/postgres/0008_shared_memory.sql`, solo aditiva: columna `company_compartments.receives_contributions BOOLEAN NOT NULL DEFAULT false`; índice único parcial sobre `company_id` donde sea `true`; tabla `record_withdrawals(record_id TEXT PRIMARY KEY REFERENCES records(id), withdrawn_by TEXT NOT NULL REFERENCES users(id), withdrawn_at TEXT NOT NULL)`
+- [X] T003 Crear `backend/migrations/postgres/0008_shared_memory.sql`, solo aditiva: columna `company_compartments.receives_contributions BOOLEAN NOT NULL DEFAULT false`; índice único parcial sobre `company_id` donde sea `true`; tabla `record_withdrawals(record_id TEXT PRIMARY KEY REFERENCES records(id), withdrawn_by TEXT NOT NULL REFERENCES users(id), withdrawn_at TEXT NOT NULL)`
 - [ ] T004 Registrar la migración 0008 en la verificación de esquema de `backend/src/db.rs` y actualizar `backend/tests/postgres_schema.rs`; revisar si `backend/migrate/src/mapping.rs` necesita las columnas y tabla nuevas para que sus pruebas sigan pasando
 
 ## Phase 3: User Story 1 - Acceso desde la red de la empresa (P1) 🎯 MVP
@@ -58,13 +58,13 @@ Bloquea US3 y US4.
 
 ### Brain: recibir aportes
 
-- [ ] T016 [P] [US3] Pruebas en `backend/tests/nexus_contributions.rs` (registrarlo en `backend/Cargo.toml` con `required-features` igual que `nexus_exchange`) para cada fila de respuestas de `contracts/contributions.md`: `201`, `409`, `403`, `404`, `422`, `401`; comprobar que nada se guarda en los casos de error y que el cuerpo no aparece en errores
-- [ ] T017 [P] [US3] Crear `backend/src/secret_filter.rs` (y declararlo en `backend/src/lib.rs`) con pruebas unitarias: detecta claves privadas PEM, `Bearer <token>`, `password=` / `pwd=` y cadenas de conexión con credenciales; no marca texto normal
-- [ ] T018 [US3] Implementar `save_contribution` en `backend/src/services.rs` en una transacción: resuelve el compartimento con `receives_contributions = true` para `company_id`; exige que `project_id` pertenezca a `client_id`; exige usuario activo `person` con permiso `write` vigente en `company_permissions`; `kind` solo `decision` o `note`; `title` no vacío; `text` entre 1 y 4000 caracteres; aplica el filtro de secretos a `title` y `text`; crea `records`, `revisions` con `epistemic_kind='assumption'`, `original_sources` con `origin_kind='nexus_cli'` y `origin_ref=author`, `source_references`, `record_submissions` con `submission_id=idempotency_key`, y un `wiki_events` sin contenido
+- [X] T016 [P] [US3] Pruebas en `backend/tests/nexus_contributions.rs` (registrarlo en `backend/Cargo.toml` con `required-features` igual que `nexus_exchange`) para cada fila de respuestas de `contracts/contributions.md`: `201`, `409`, `403`, `404`, `422`, `401`; comprobar que nada se guarda en los casos de error y que el cuerpo no aparece en errores
+- [X] T017 [P] [US3] Crear `backend/src/secret_filter.rs` (y declararlo en `backend/src/lib.rs`) con pruebas unitarias: detecta claves privadas PEM, `Bearer <token>`, `password=` / `pwd=` y cadenas de conexión con credenciales; no marca texto normal
+- [X] T018 [US3] Implementar `save_contribution` en `backend/src/services.rs` en una transacción: resuelve el compartimento con `receives_contributions = true` para `company_id`; exige que `project_id` pertenezca a `client_id`; exige usuario activo `person` con permiso `write` vigente en `company_permissions`; `kind` solo `decision` o `note`; `title` no vacío; `text` entre 1 y 4000 caracteres; aplica el filtro de secretos a `title` y `text`; crea `records`, `revisions` con `epistemic_kind='assumption'`, `original_sources` con `origin_kind='nexus_cli'` y `origin_ref=author`, `source_references`, `record_submissions` con `submission_id=idempotency_key`, y un `wiki_events` sin contenido
 - [ ] T019 [US3] Publicar el contexto para agentes (FR-029): en `backend/src/services.rs`, dentro de la misma transacción de `save_contribution`, insertar el fragmento en `company_fragments` (`classification='enterprise_llmwiki'`, `projected_text` = título y texto, `projection_hash` SHA-256) igual que la inserción existente; hacer lo mismo cuando cambie la versión vigente por edición o resolución de conflicto; añadir `GET /fragments` en `backend/src/nexus_exchange.rs` según `contracts/contributions.md`; prueba de ida y vuelta en `backend/tests/nexus_contributions.rs`: aporte → listado → proyección entrega el texto a un agente con permiso `receive` y lo niega sin él
 - [ ] T020 [US3] Editar desde la CLI (FR-013): `save_contribution` en `backend/src/services.rs` acepta `record_id` y `base_revision_id` (ambos o ninguno) y reutiliza la lógica de `propose`; responde `stored` o `conflict` según `contracts/contributions.md`; pruebas en `backend/tests/nexus_contributions.rs`: dos ediciones sobre la misma versión producen un conflicto con las dos propuestas, y un registro de otra empresa se deniega
-- [ ] T021 [US3] Añadir `POST /contributions` en `backend/src/nexus_exchange.rs` con `verify_connector_bearer`
-- [ ] T022 [US3] Añadir en `backend/src/main.rs` un comando de operador para marcar el compartimento receptor de una empresa, con su prueba en `backend/tests/company_compartments.rs`
+- [X] T021 [US3] Añadir `POST /contributions` en `backend/src/nexus_exchange.rs` con `verify_connector_bearer`
+- [X] T022 [US3] Añadir en `backend/src/main.rs` un comando de operador para marcar el compartimento receptor de una empresa, con su prueba en `backend/tests/company_compartments.rs`
 - [X] T050 [US3] Reglas de memoria (FR-030): añadir `GET /memory-rules` en `backend/src/nexus_exchange.rs` según `contracts/contributions.md`, usando las mismas constantes que valida `save_contribution`; pruebas en `backend/tests/nexus_contributions.rs`: respuesta con bearer válido y `401` sin él
 
 ### Brain: permisos, revisión, retirada y conflictos
@@ -99,12 +99,14 @@ Bloquea US3 y US4.
 
 **Independent Test**: proponer desde la empresa A, aprobar para B, y comprobar que en B no aparece ningún dato de A.
 
-- [ ] T040 [US4] Crear `backend/migrations/postgres/0009_reusable_processes.sql` con `reusable_processes(id, title, body_markdown, origin_agent_id, target_wiki_id, target_company_id, proposed_by, proposed_at, status, decided_by, decided_at, result_record_id)` y `status` en `proposed`, `approved`, `rejected`, `revoked`; actualizar `backend/src/db.rs`
+- [ ] T040 [US4] Crear `backend/migrations/postgres/0010_reusable_processes.sql` con `reusable_processes(id, title, body_markdown, origin_agent_id, target_wiki_id, target_company_id, proposed_by, proposed_at, status, decided_by, decided_at, result_record_id)` y `status` en `proposed`, `approved`, `rejected`, `revoked`; actualizar `backend/src/db.rs`
 - [ ] T041 [P] [US4] Pruebas en `backend/tests/reusable_processes.rs`: solo un usuario activo en `company_permission_managers` (rol global) decide; sin aprobar no es visible; aprobar crea un registro en el destino; las lecturas del destino no exponen agente ni empresa de origen; el nombre o identificador de la empresa de origen en el texto hace rechazar la propuesta; revocar retira el registro
 - [ ] T042 [US4] Implementar proponer, listar, decidir y revocar en `backend/src/services.rs` y sus rutas en `backend/src/api.rs`, cumpliendo T041
 - [ ] T043 [US4] Crear `frontend/src/views/ReusableProcessesView.vue` mostrando el contenido exacto a aprobar, con ruta en `frontend/src/App.vue` y prueba en `frontend/src/tests/reusable-processes.spec.ts`
 
 ## Phase 7: User Story 5 - Grupos de contexto (P3)
+
+> Reemplazada por la [spec 011](../011-sector-classification/tasks.md): T044–T046 no se implementan.
 
 **Goal**: ver el conocimiento agrupado por afinidad.
 

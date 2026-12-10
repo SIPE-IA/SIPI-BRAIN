@@ -29,9 +29,20 @@ Notas:
 
 Código escrito en `deploy/install.ps1` y `deploy/package-pgvector.ps1`. **Sin ninguna comprobación**, ni siquiera de sintaxis.
 
+## 2026-12-10 — Guardado de memoria (T003, T016–T018, T021, T022)
+
+| Comprobación | Resultado |
+|---|---|
+| Brain: suite sin la feature del conector | 114 correctas |
+| Brain: `nexus_contributions`, `nexus_exchange`, `postgres_schema`, `company_compartments` | 12 correctas |
+| Nexus: `pytest` y `ruff check` | 294 correctas, sin observaciones |
+| Brain y Nexus encendidos a la vez, datos ficticios: `memory_rules` y `submit_contribution` por MCP | Guardado y visible en la API web; repetir el envío no duplica |
+
+Parciales, sin marcar: T004 (sin cambios en `postgres_schema.rs`), T019 (falta `GET /fragments`), T022 probado desde `nexus_contributions.rs`, T034 (el usuario de Brain se asigna por registro, no desde la consola), T035 (sin edición).
+
 ## Pendiente
 
-- `memory_rules` con Brain y Nexus ejecutándose a la vez.
+- Insight no se comunica con Nexus.
 - `deploy/package-pgvector.ps1` y la instalación de PostgreSQL en una máquina sin él.
 
 - `deploy/install.ps1` **no se ha ejecutado**: instalación, permisos, servicios y actualización sobre datos existentes.

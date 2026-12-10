@@ -3662,3 +3662,153 @@ pub async fn detect_nexus_agents(
         }
     }
 }
+
+/// Stores a summary captured by Nexus as new, unreviewed company knowledge, visible to
+/// people (record) and to agents (fragment) in the same transaction.
+// shortcut: new records only; editing an existing one is T020.
+pub async fn save_contribution(
+    pool: &PgPool,
+    input: ContributionInput,
+) -> Result<StoredContribution, ApiError> {
+    let invalid = || ApiError(ErrorCode::InvalidInput);
+    let kind = match input.kind.as_str() {
+        "decision" => RecordKind::Decision,
+        "note" => RecordKind::Note,
+        _ => return Err(invalid()),
+    };
+    let key = &input.idempotency_key;
+    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    if !valid_company_id(&input.company_id)
+        || input.text.chars().count() > crate::nexus_exchange::MAX_CONTRIBUTION_CHARS
+        || input.title.chars().count() > 200
+        || crate::secret_filter::looks_like_secret(&input.title)
+        || crate::secret_filter::looks_like_secret(&input.text)
+    {
+        return Err(invalid());
+    }
+    text(&input.title)?;
+    text(&input.text)?;
+    text(&input.author)?;
+    db::write(pool, move |conn| {
+        let input = input.clone();
+        let kind = kind.clone();
+        Box::pin(async move {
+            let user: String =
+                sqlx::query_scalar("SELECT id FROM users WHERE username=$1 AND active=true")
+                    .bind(&input.person)
+                    .fetch_optional(&mut *conn)
+                    .await?
+                    .ok_or(ApiError(ErrorCode::Forbidden))?;
+            let wiki: String = sqlx::query_scalar(
+                "SELECT wiki_id FROM company_compartments WHERE company_id=$1 AND receives_contributions",
+            )
+            .bind(&input.company_id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .ok_or(ApiError(ErrorCode::NotFound))?;
+            access::require_company_permission(
+                conn,
+                SubjectKind::User,
+                &user,
+                &wiki,
+                &input.company_id,
+                Some(&input.project_id),
+                CompanyAction::Write,
+                None,
+                now_unix(),
+            )
+            .await
+            .map_err(|_| ApiError(ErrorCode::Forbidden))?;
+            let belongs: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=$1 AND client_id=$2)",
+            )
+            .bind(&input.project_id)
+            .bind(&input.client_id)
+            .fetch_one(&mut *conn)
+            .await?;
+            if !belongs {
+                return Err(ApiError(ErrorCode::NotFound));
+            }
+            let repeated: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM record_submissions WHERE author_id=$1 AND submission_id=$2)",
+            )
+            .bind(&user)
+            .bind(&input.idempotency_key)
+            .fetch_one(&mut *conn)
+            .await?;
+            if repeated {
+                return Err(ApiError(ErrorCode::IdempotencyConflict));
+            }
+
+            let record = id();
+            let source = id();
+            let now = db::now();
+            let revision = Revision {
+                id: id(),
+                record_id: record.clone(),
+                parent_revision_id: None,
+                body_markdown: input.text.clone(),
+                author_id: user.clone(),
+                author_agent_id: None,
+                created_at: now.clone(),
+                epistemic_kind: EpistemicKind::Assumption,
+            };
+            let hash = format!("{:x}", Sha256::digest(input.text.as_bytes()));
+            sqlx::query("INSERT INTO original_sources(id,wiki_id,body,content_hash,origin_kind,origin_ref,project_id,contributor_id,received_at) VALUES($1,$2,$3,$4,'nexus_cli',$5,$6,$7,$8)")
+                .bind(&source).bind(&wiki).bind(&input.text).bind(&hash).bind(&input.author).bind(&input.project_id).bind(&user).bind(&now)
+                .execute(&mut *conn).await?;
+            sqlx::query("INSERT INTO records(id,wiki_id,company_id,kind,title,project_id,client_id,head_revision_id,generation,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'active')")
+                .bind(&record).bind(&wiki).bind(&input.company_id).bind(enum_value(&kind)).bind(&input.title).bind(&input.project_id).bind(&input.client_id).bind(&revision.id)
+                .execute(&mut *conn).await?;
+            add_revision(conn, &revision, std::slice::from_ref(&source)).await?;
+            crate::semantic_index::enqueue_revision_jobs_on(conn, &record, &revision.id).await?;
+            sqlx::query("INSERT INTO record_submissions(author_id,submission_id,payload_hash,record_id) VALUES($1,$2,$3,$4)")
+                .bind(&user).bind(&input.idempotency_key).bind(&hash).bind(&record)
+                .execute(&mut *conn).await?;
+            let projected = format!("{}\n\n{}", input.title, input.text);
+            sqlx::query("INSERT INTO company_fragments(id,wiki_id,company_id,project_id,record_id,revision_id,projected_text,projection_hash,classification,created_by,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'enterprise_llmwiki',$9,$10)")
+                .bind(id()).bind(&wiki).bind(&input.company_id).bind(&input.project_id).bind(&record).bind(&revision.id).bind(&projected)
+                .bind(format!("{:x}", Sha256::digest(projected.as_bytes()))).bind(&user).bind(&now)
+                .execute(&mut *conn).await?;
+            event(conn, &wiki, &user, "record_created", &record).await?;
+            Ok(StoredContribution {
+                status: "stored",
+                record_id: record,
+                revision_id: revision.id,
+            })
+        })
+    })
+    .await
+}
+
+/// Moves the contribution destination of a company to this wiki. Operator command only.
+pub async fn set_receiving_compartment(
+    pool: &PgPool,
+    wiki_id: &str,
+    company_id: &str,
+) -> Result<(), ApiError> {
+    let wiki = wiki_id.to_owned();
+    let company = company_id.to_owned();
+    db::write(pool, move |conn| {
+        let wiki = wiki.clone();
+        let company = company.clone();
+        Box::pin(async move {
+            sqlx::query("UPDATE company_compartments SET receives_contributions=false WHERE company_id=$1")
+                .bind(&company)
+                .execute(&mut *conn)
+                .await?;
+            let updated = sqlx::query("UPDATE company_compartments SET receives_contributions=true WHERE company_id=$1 AND wiki_id=$2")
+                .bind(&company)
+                .bind(&wiki)
+                .execute(&mut *conn)
+                .await?;
+            if updated.rows_affected() != 1 {
+                return Err(ApiError(ErrorCode::NotFound));
+            }
+            Ok(())
+        })
+    })
+    .await
+}

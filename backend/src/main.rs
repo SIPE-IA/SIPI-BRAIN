@@ -41,6 +41,13 @@ enum Command {
         #[arg(long)]
         designation_ref: String,
     },
+    /// Choose the wiki that receives the contributions Nexus captures for a company.
+    SetReceivingCompartment {
+        #[arg(long)]
+        wiki_id: String,
+        #[arg(long)]
+        company_id: String,
+    },
     /// Designate an active user as global publication approver.
     DesignateGlobalApprover {
         #[arg(long)]
@@ -183,6 +190,15 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .await
                 .map_err(|_| "Company manager designation rejected.")?;
             println!("Company permission manager designated.");
+        }
+        Command::SetReceivingCompartment {
+            wiki_id,
+            company_id,
+        } => {
+            services::set_receiving_compartment(&pool, &wiki_id, &company_id)
+                .await
+                .map_err(|_| "Compartment not found.")?;
+            println!("Receiving compartment set.");
         }
         Command::DesignateGlobalApprover {
             username,

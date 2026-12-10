@@ -1051,3 +1051,27 @@ pub struct CompanyRecordQuery {
     pub limit: Option<u32>,
     pub offset: Option<u32>,
 }
+
+/// Body of `POST /api/nexus-exchange/v1/contributions`.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContributionInput {
+    pub idempotency_key: String,
+    pub author: String,
+    pub person: String,
+    pub company_id: String,
+    pub client_id: String,
+    pub project_id: String,
+    pub purpose: String,
+    pub kind: String,
+    pub title: String,
+    pub text: String,
+    pub contributed_at: String,
+}
+
+#[derive(Serialize)]
+pub struct StoredContribution {
+    pub status: &'static str,
+    pub record_id: String,
+    pub revision_id: String,
+}

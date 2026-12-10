@@ -9,7 +9,8 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path as RoutePath, State, rejection::JsonRejection},
-    http::{HeaderMap, header},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -273,6 +274,7 @@ pub const MAX_CONTRIBUTION_CHARS: usize = 4000;
 pub(crate) fn router(pool: PgPool, runtime: NexusExchangeRuntime) -> Router {
     Router::new()
         .route("/memory-rules", get(memory_rules))
+        .route("/contributions", post(create_contribution))
         .route("/projections", post(create_projection))
         .route("/receipts", post(submit_receipt))
         .route("/deliveries/{request_id}", get(query_delivery))
@@ -295,6 +297,29 @@ async fn memory_rules(
         "requires_rfd": true,
         "review_status_on_save": "unreviewed",
     })))
+}
+
+async fn create_contribution(
+    State((pool, runtime)): State<(PgPool, NexusExchangeRuntime)>,
+    headers: HeaderMap,
+    payload: Result<Json<crate::models::ContributionInput>, JsonRejection>,
+) -> Response {
+    let result = async {
+        runtime.verify_connector_bearer(&headers)?;
+        let Json(input) = payload.map_err(|_| ApiError(ErrorCode::InvalidInput))?;
+        crate::services::save_contribution(&pool, input).await
+    }
+    .await;
+    match result {
+        Ok(stored) => (StatusCode::CREATED, Json(stored)).into_response(),
+        // The connector contract uses 422 for a body that must not be retried as is.
+        Err(error @ ApiError(ErrorCode::InvalidInput)) => {
+            let mut response = error.into_response();
+            *response.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
+            response
+        }
+        Err(error) => error.into_response(),
+    }
 }
 
 async fn create_projection(

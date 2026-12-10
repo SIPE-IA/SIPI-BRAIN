@@ -14,6 +14,7 @@ pub mod models;
 pub mod nexus_exchange;
 pub mod nexus_registry;
 pub mod pilot;
+pub mod secret_filter;
 pub mod semantic_index;
 pub mod semantic_ops;
 pub mod semantic_search;

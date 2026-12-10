@@ -8,8 +8,10 @@ use serde_json::{Value, json};
 use sipibrain::{
     agent_connection::Catalog,
     api,
+    models::{CompanyAction, CompanyPermissionInput, Role, SubjectKind, User},
     nexus_exchange::{Ed25519ManifestSigner, NexusExchangeRuntime},
     semantic_search::SemanticRuntime,
+    services,
 };
 use tower::ServiceExt;
 
@@ -88,5 +90,135 @@ async fn the_memory_rules_need_the_connector_token() {
     let c = connected().await;
     for authorization in [None, Some("Bearer wrong-token"), Some(TOKEN)] {
         assert_eq!(get(&c, authorization).await.0, 401, "{authorization:?}");
+    }
+}
+
+async fn post(c: &TestClient, token: &str, body: &Value) -> (u16, Value) {
+    let request = Request::post("/api/nexus-exchange/v1/contributions")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = c.router.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn contribution() -> Value {
+    json!({
+        "idempotency_key": "a".repeat(64),
+        "author": "cli-1",
+        "person": "one",
+        "company_id": "company-a",
+        "client_id": "client-a",
+        "project_id": "project-a",
+        "purpose": "estimate",
+        "kind": "decision",
+        "title": "Nightly reconciliation",
+        "text": "MARKER statements are reconciled every night.",
+        "contributed_at": "2026-12-10T10:00:00+00:00",
+    })
+}
+
+/// "one" may write in company-a, whose contributions go to the `insight` wiki.
+async fn with_company() -> TestClient {
+    let c = connected().await;
+    c.seed_accounts().await;
+    for sql in [
+        "INSERT INTO clients(id,display_name) VALUES('client-a','Client A'),('client-b','Client B')",
+        "INSERT INTO projects(id,name,client_id) VALUES('project-a','Project A','client-a')",
+        "INSERT INTO company_compartments(id,wiki_id,company_id,display_name,created_at) VALUES('cc-a','insight','company-a','Company A','2026-12-10T00:00:00Z')",
+    ] {
+        sqlx::query(sql).execute(&c.pool).await.unwrap();
+    }
+    services::designate_company_permission_manager(&c.pool, "two", "test")
+        .await
+        .unwrap();
+    services::grant_company_permission(
+        &c.pool,
+        &User {
+            id: "two".into(),
+            username: "two".into(),
+            role: Role::Programmer,
+        },
+        CompanyPermissionInput {
+            subject_kind: SubjectKind::User,
+            subject_id: "one".into(),
+            wiki_id: "insight".into(),
+            company_id: "company-a".into(),
+            project_id: None,
+            action: CompanyAction::Write,
+            purpose: None,
+            expires_at: None,
+        },
+        1_796_000_000,
+    )
+    .await
+    .unwrap();
+    services::set_receiving_compartment(&c.pool, "insight", "company-a")
+        .await
+        .unwrap();
+    c
+}
+
+async fn count(c: &TestClient, table: &str) -> i64 {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+        .fetch_one(&c.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_contribution_is_stored_once_as_unreviewed_company_knowledge() {
+    let c = with_company().await;
+    let (status, body) = post(&c, TOKEN, &contribution()).await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["status"], "stored");
+    let row: (String, String, String, String) = sqlx::query_as(
+        "SELECT r.company_id, v.epistemic_kind, s.origin_ref, f.projected_text
+         FROM records r JOIN revisions v ON v.id = r.head_revision_id
+         JOIN source_references x ON x.revision_id = v.id
+         JOIN original_sources s ON s.id = x.source_id
+         JOIN company_fragments f ON f.revision_id = v.id
+         WHERE r.id = $1",
+    )
+    .bind(body["record_id"].as_str().unwrap())
+    .fetch_one(&c.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "company-a");
+    assert_eq!(row.1, "assumption");
+    assert_eq!(row.2, "cli-1");
+    assert!(row.3.contains("MARKER"));
+    assert_eq!(post(&c, TOKEN, &contribution()).await.0, 409);
+    assert_eq!(count(&c, "records").await, 1);
+}
+
+#[tokio::test]
+async fn a_rejected_contribution_stores_nothing_and_never_echoes_the_text() {
+    let c = with_company().await;
+    for (field, value, expected) in [
+        ("person", "two", 403),
+        ("person", "nobody", 403),
+        ("company_id", "company-z", 404),
+        ("client_id", "client-b", 404),
+        ("kind", "prompt", 422),
+        ("title", " ", 422),
+        ("text", "MARKER password=Sup3rSecret", 422),
+        ("idempotency_key", "short", 422),
+    ] {
+        let mut body = contribution();
+        body[field] = json!(value);
+        let (status, reply) = post(&c, TOKEN, &body).await;
+        assert_eq!(status, expected, "{field}={value}");
+        assert!(!reply.to_string().contains("MARKER"));
+    }
+    let mut long = contribution();
+    long["text"] = json!("x".repeat(4001));
+    assert_eq!(post(&c, TOKEN, &long).await.0, 422);
+    assert_eq!(post(&c, "wrong-token", &contribution()).await.0, 401);
+    for table in ["records", "original_sources", "company_fragments"] {
+        assert_eq!(count(&c, table).await, 0, "{table}");
     }
 }
