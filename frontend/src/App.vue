@@ -7,6 +7,7 @@ import LoginView from './views/LoginView.vue'
 import MemoryMapView from './views/MemoryMapView.vue'
 import NexusDetectionView from './views/NexusDetectionView.vue'
 import SecretCreateView from './views/SecretCreateView.vue'
+import SectorsView from './views/SectorsView.vue'
 import WikiAdminActivityView from './views/WikiAdminActivityView.vue'
 import WikiAdminCreateView from './views/WikiAdminCreateView.vue'
 import WikiView from './views/WikiView.vue'
@@ -17,7 +18,7 @@ const wikis = ref<Wiki[]>([])
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
-const panel = ref<'nexus' | 'global' | 'secrets' | 'create' | 'activity' | null>(null)
+const panel = ref<'nexus' | 'global' | 'sectors' | 'secrets' | 'create' | 'activity' | null>(null)
 const selectedWiki = ref<Wiki | null>(null)
 const mapRefreshKey = ref(0)
 
@@ -119,6 +120,7 @@ onMounted(initialize)
           <nav class="workspace-nav" aria-label="Workspace">
             <button :aria-pressed="!panel && !selectedWiki" @click="panel = null; selectedWiki = null; loadWikis().catch(cause => error = errorMessage(cause))">My wikis</button>
             <button :aria-pressed="panel === 'global'" @click="panel = 'global'; selectedWiki = null">Global patterns</button>
+            <button :aria-pressed="panel === 'sectors'" @click="panel = 'sectors'; selectedWiki = null">Sectors</button>
             <button :aria-pressed="panel === 'nexus'" @click="panel = 'nexus'; selectedWiki = null">Detectar en SIPI Nexus</button>
             <button v-if="state.user.role === 'programmer'" :aria-pressed="panel === 'secrets'" @click="panel = 'secrets'; selectedWiki = null">Create local secret</button>
             <template v-if="state.user.role === 'admin'">
@@ -134,6 +136,7 @@ onMounted(initialize)
           />
           <SecretCreateView v-else-if="panel === 'secrets' && state.user.role === 'programmer'" :api="api" />
           <GlobalPatternsView v-else-if="panel === 'global'" :api="api" />
+          <SectorsView v-else-if="panel === 'sectors'" :api="api" :user="state.user" />
           <WikiAdminCreateView v-else-if="panel === 'create' && state.user.role === 'admin'" :api="api" />
           <WikiAdminActivityView v-else-if="panel === 'activity' && state.user.role === 'admin'" :api="api" />
           <WikiView v-else-if="selectedWiki" :key="selectedWiki.id" :api="api" :wiki="selectedWiki" :user="state.user" />

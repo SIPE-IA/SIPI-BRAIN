@@ -8,7 +8,7 @@ import type {
   MaintenanceInput, MemoryMapSnapshot, NexusDetectionConfigInput, NexusDetectionState,
   PrivateExperience, PrivateExperienceInput, ProposalInput, ProposalResult,
   RecordDetail, RecordInput, RecordLink, RecordQuery, RecordSummary, ResolutionInput,
-  SecretCreated, SemanticSearchResponse, SessionState, Source, SourceInput,
+  SecretCreated, SectorOverview, SemanticSearchResponse, SessionState, Source, SourceInput,
   CreateTechEdgeInput, CreateTechEntityInput, CreateTechLinkInput, DependencyEdgeView,
   EdgeTransitionOutcome, EntityKnowledgeLinkView, HybridContextInput, HybridContextResponse,
   ImpactAnalysisResponse, TechEntityDetail, TechEntitySummary, TechEntityType,
@@ -26,6 +26,7 @@ const errorMessages: Record<string, string> = {
   invalid_input: 'Check the required fields and associations.',
   wiki_already_exists: 'This agent already has a wiki.',
   agent_already_exists: 'This agent ID is already registered.',
+  sector_already_exists: 'A sector with this name already exists.',
   idempotency_conflict: 'This submission ID was already used for different content.',
   conflict_changed: 'The conflict changed. Reload before deciding.',
   storage_busy: 'Not saved. Storage is busy; your text is retained for retry.',
@@ -70,6 +71,7 @@ export class ApiClient {
     if (successStatus !== undefined && response.status !== successStatus) {
       throw new ApiError('invalid_response', response.status)
     }
+    if (response.status === 204) return undefined as T
     try {
       return await response.json() as T
     } catch {
@@ -206,6 +208,26 @@ export class ApiClient {
 
   events(wikiId: string): Promise<Items<WikiEvent>> {
     return this.request(`/wikis/${encodeURIComponent(wikiId)}/events`)
+  }
+
+  sectors(): Promise<SectorOverview> {
+    return this.request('/sectors')
+  }
+
+  setRecordSector(wikiId: string, recordId: string, sectorId: string | null): Promise<void> {
+    return this.request(`/wikis/${encodeURIComponent(wikiId)}/records/${encodeURIComponent(recordId)}/sector`, { sector_id: sectorId }, 204, 'PUT')
+  }
+
+  createSector(name: string): Promise<{ id: string }> {
+    return this.request('/admin/sectors', { name }, 201)
+  }
+
+  renameSector(sectorId: string, name: string): Promise<void> {
+    return this.request(`/admin/sectors/${encodeURIComponent(sectorId)}`, { name }, 204, 'PUT')
+  }
+
+  mergeSector(sectorId: string, into: string): Promise<void> {
+    return this.request(`/admin/sectors/${encodeURIComponent(sectorId)}/merge`, { into }, 204)
   }
 
   globalPatterns(q = ''): Promise<Items<GlobalPattern>> {

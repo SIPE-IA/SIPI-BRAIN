@@ -347,3 +347,35 @@ async fn extended_0004_and_cutover_0005_invariants_are_enforced() {
     .await;
     fixture.cleanup().unwrap();
 }
+
+#[tokio::test]
+async fn sector_tables_start_with_five_sectors_and_reject_duplicates() {
+    let fixture = DisposablePostgres::start().await.unwrap();
+    let pool = fixture.pool();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations/postgres");
+    let migrations = sqlx::migrate::Migrator::new(path.as_path()).await.unwrap();
+    migrations.run(pool).await.unwrap();
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM sectors ORDER BY id COLLATE \"C\"")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    assert_eq!(ids, ["banca", "comercio", "manufactura", "salud", "sector-publico"]);
+    assert_rejected(
+        pool,
+        "INSERT INTO sectors(id,name,created_at) VALUES('x','SALUD','2026-12-10T00:00:00Z')",
+        &["23505"],
+    )
+    .await;
+    assert_rejected(
+        pool,
+        "INSERT INTO sectors(id,name,created_at) VALUES('y','ab','2026-12-10T00:00:00Z')",
+        &["23514"],
+    )
+    .await;
+    let assignments: i64 = sqlx::query_scalar("SELECT count(*) FROM record_sector_assignments")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(assignments, 0);
+    fixture.cleanup().unwrap();
+}

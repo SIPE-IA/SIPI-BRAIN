@@ -113,7 +113,7 @@ test('a programmer can open the wiki workspace from the memory map without admin
   await flushPromises()
   const nav = wrapper.get('nav[aria-label="Workspace"]')
   const navLabels = nav.findAll('button').map(button => button.text())
-  expect(navLabels).toEqual(['My wikis', 'Global patterns', 'Detectar en SIPI Nexus', 'Create local secret'])
+  expect(navLabels).toEqual(['My wikis', 'Global patterns', 'Sectors', 'Detectar en SIPI Nexus', 'Create local secret'])
   expect(navLabels).not.toContain('Manage wikis')
   expect(navLabels).not.toContain('Wiki activity')
   expect(navLabels).not.toContain('Manage assignments')

@@ -556,3 +556,24 @@ export type ActiveSelection =
   | { kind: 'llmwiki'; wikiId: string; companyId: string | null }
   | { kind: 'private'; wikiId: string }
   | { kind: 'global' }
+
+export interface Sector {
+  id: string
+  name: string
+  is_new: boolean
+}
+
+export interface SectorRecord {
+  wiki_id: string
+  record_id: string
+  title: string
+  company_id: string
+  source: 'auto' | 'manual'
+}
+
+export interface SectorOverview {
+  classifier: 'ready' | 'disabled' | 'unavailable'
+  sectors: Sector[]
+  groups: { sector: Sector | null; count: number; records: SectorRecord[] }[]
+  pending: number
+}

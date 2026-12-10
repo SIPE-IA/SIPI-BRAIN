@@ -55,6 +55,17 @@ Si el firewall de Windows bloquea el acceso, permitir solo el puerto 443:
 New-NetFirewallRule -DisplayName 'SIPI Brain HTTPS' -Direction Inbound -Protocol TCP -LocalPort 443 -Action Allow
 ```
 
+## Clasificación por sector (opcional)
+
+Clasifica cada registro de empresa con un modelo que corre en el mismo servidor; el texto no sale del equipo.
+
+1. Instalar [Ollama](https://ollama.com) y descargar un modelo: `ollama pull <modelo>`.
+2. Definir en el servicio de SIPI Brain la variable `SIPIBRAIN_SECTOR_MODEL=<modelo>` y reiniciarlo.
+
+`SIPIBRAIN_OLLAMA_URL` es opcional (por defecto `http://127.0.0.1:11434`) y solo admite direcciones del propio equipo. Sin modelo configurado, los registros se guardan igual y quedan pendientes.
+
+Para elegir modelo: `python scripts/evaluate_sectors.py <modelo>`.
+
 ## Crear más usuarios
 
 La contraseña se pide de forma interactiva. `SIPIBRAIN_DATABASE_URL` está en `C:\ProgramData\SIPIBrain\app\sipibrain-service.xml`, legible solo por administradores y la cuenta del servicio.

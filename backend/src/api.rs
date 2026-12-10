@@ -153,6 +153,11 @@ pub async fn application_with_nexus_exchange(
         .route("/secrets", post(create_secret))
         .route("/wikis", get(wikis))
         .route("/memory-map", get(memory_map))
+        .route("/sectors", get(sector_overview))
+        .route("/wikis/{wiki_id}/records/{record_id}/sector", axum::routing::put(set_record_sector))
+        .route("/admin/sectors", post(create_sector))
+        .route("/admin/sectors/{sector_id}", axum::routing::put(rename_sector))
+        .route("/admin/sectors/{sector_id}/merge", post(merge_sector))
         .route("/nexus-detection", get(nexus_detection))
         .route(
             "/admin/nexus-detection/config",
@@ -291,6 +296,77 @@ async fn protect(
     );
     Ok(response)
 }
+#[derive(serde::Deserialize)]
+struct RecordSectorInput {
+    sector_id: Option<String>,
+}
+#[derive(serde::Deserialize)]
+struct SectorNameInput {
+    name: String,
+}
+#[derive(serde::Deserialize)]
+struct SectorMergeInput {
+    into: String,
+}
+
+async fn sector_overview(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<crate::sectors::Overview>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(crate::sectors::overview(&state.pool, &user.id).await?))
+}
+
+async fn set_record_sector(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki, record)): RoutePath<(String, String)>,
+    payload: Result<Json<RecordSectorInput>, JsonRejection>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let RecordSectorInput { sector_id } = input(payload)?;
+    crate::sectors::set_record_sector(&state.pool, &user.id, &wiki, &record, sector_id).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn create_sector(
+    State(state): State<AppState>,
+    session: Session,
+    payload: Result<Json<SectorNameInput>, JsonRejection>,
+) -> Result<(axum::http::StatusCode, Json<serde_json::Value>), ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    auth::require_admin(&user)?;
+    let SectorNameInput { name } = input(payload)?;
+    let id = crate::sectors::create_sector(&state.pool, &user.id, &name).await?;
+    Ok((axum::http::StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
+}
+
+async fn rename_sector(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(sector): RoutePath<String>,
+    payload: Result<Json<SectorNameInput>, JsonRejection>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    auth::require_admin(&user)?;
+    let SectorNameInput { name } = input(payload)?;
+    crate::sectors::rename_sector(&state.pool, &user.id, &sector, &name).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+async fn merge_sector(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath(sector): RoutePath<String>,
+    payload: Result<Json<SectorMergeInput>, JsonRejection>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    auth::require_admin(&user)?;
+    let SectorMergeInput { into } = input(payload)?;
+    crate::sectors::merge_sector(&state.pool, &user.id, &sector, &into).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 fn input<T: DeserializeOwned>(payload: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
     payload
         .map(|Json(value)| value)

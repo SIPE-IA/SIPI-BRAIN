@@ -4,9 +4,9 @@ Todas las rutas exigen sesión; las de escritura, además, la protección CSRF a
 
 | Método y ruta | Quién | Respuesta |
 |---|---|---|
-| `GET /api/sectors` | Cualquier usuario | `200` grupos con sus registros legibles |
-| `PUT /api/wikis/{wiki_id}/records/{record_id}/sector` | Escritura sobre la empresa del registro | `204`; sin permiso `404`; sector inexistente `422` |
-| `POST /api/admin/sectors` | Administrador | `201`; nombre repetido `409`; nombre inválido `422` |
+| `GET /api/sectors` | Cualquier usuario | `200` lista de sectores y grupos con sus registros legibles |
+| `PUT /api/wikis/{wiki_id}/records/{record_id}/sector` | Escritura sobre la empresa del registro | `204`; sin permiso `404`; sector inexistente `400` |
+| `POST /api/admin/sectors` | Administrador | `201`; nombre repetido `409`; nombre inválido `400` |
 | `PUT /api/admin/sectors/{sector_id}` | Administrador (renombrar) | `204` |
 | `POST /api/admin/sectors/{sector_id}/merge` | Administrador, cuerpo `{"into": "<id>"}` | `204` |
 
@@ -15,6 +15,7 @@ Todas las rutas exigen sesión; las de escritura, además, la protección CSRF a
 ```json
 {
   "classifier": "ready",
+  "sectors": [{ "id": "salud", "name": "Salud", "is_new": false }],
   "groups": [
     {
       "sector": { "id": "salud", "name": "Salud", "is_new": false },

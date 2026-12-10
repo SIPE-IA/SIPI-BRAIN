@@ -16,6 +16,7 @@ pub enum ErrorCode {
     InvalidInput,
     WikiAlreadyExists,
     AgentAlreadyExists,
+    SectorAlreadyExists,
     IdempotencyConflict,
     ConflictChanged,
     StorageBusy,
@@ -46,6 +47,9 @@ impl IntoResponse for ApiError {
             }
             ErrorCode::AgentAlreadyExists => {
                 (StatusCode::CONFLICT, "This agent ID is already registered.")
+            }
+            ErrorCode::SectorAlreadyExists => {
+                (StatusCode::CONFLICT, "A sector with this name already exists.")
             }
             ErrorCode::IdempotencyConflict => (
                 StatusCode::CONFLICT,
