@@ -9,6 +9,7 @@ Todas las rutas exigen sesión; las de escritura, además, la protección CSRF a
 | `POST /api/admin/sectors` | Administrador | `201`; nombre repetido `409`; nombre inválido `400` |
 | `PUT /api/admin/sectors/{sector_id}` | Administrador (renombrar) | `204` |
 | `POST /api/admin/sectors/{sector_id}/merge` | Administrador, cuerpo `{"into": "<id>"}` | `204` |
+| `PUT /api/admin/wikis/{wiki_id}/companies/{company_id}/sector` | Administrador, cuerpo `{"sector_id": "<id>"}` | `204`; empresa sin registros `404`; sector inexistente `400` |
 
 ## GET /api/sectors
 

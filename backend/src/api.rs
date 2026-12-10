@@ -156,6 +156,10 @@ pub async fn application_with_nexus_exchange(
         .route("/sectors", get(sector_overview))
         .route("/wikis/{wiki_id}/records/{record_id}/sector", axum::routing::put(set_record_sector))
         .route("/admin/sectors", post(create_sector))
+        .route(
+            "/admin/wikis/{wiki_id}/companies/{company_id}/sector",
+            axum::routing::put(set_company_sector),
+        )
         .route("/admin/sectors/{sector_id}", axum::routing::put(rename_sector))
         .route("/admin/sectors/{sector_id}/merge", post(merge_sector))
         .route("/nexus-detection", get(nexus_detection))
@@ -326,6 +330,23 @@ async fn set_record_sector(
     let user = auth::require_user(&state.pool, &session).await?;
     let RecordSectorInput { sector_id } = input(payload)?;
     crate::sectors::set_record_sector(&state.pool, &user.id, &wiki, &record, sector_id).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+#[derive(serde::Deserialize)]
+struct CompanySectorInput {
+    sector_id: String,
+}
+
+async fn set_company_sector(
+    State(state): State<AppState>,
+    session: Session,
+    RoutePath((wiki, company)): RoutePath<(String, String)>,
+    payload: Result<Json<CompanySectorInput>, JsonRejection>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let CompanySectorInput { sector_id } = input(payload)?;
+    crate::sectors::set_company_sector(&state.pool, &user.id, &wiki, &company, &sector_id).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 

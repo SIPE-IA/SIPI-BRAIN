@@ -64,10 +64,40 @@
 - [X] T023 Ejecutar `cargo test --locked --manifest-path backend/Cargo.toml`, `npm --prefix frontend run typecheck` y `npm --prefix frontend test`
 - [ ] T024 Ejecutar los escenarios de `specs/011-sector-classification/quickstart.md`, crear `specs/011-sector-classification/evidence.md` con lo comprobado y lo pendiente, y actualizar la fila de la 011 en `specs/README.md`
 
+## Phase 7: User Story 1 (cambio) - El sector es el rubro de la empresa (P1)
+
+**Goal**: todos los registros automáticos de una empresa comparten el sector de su rubro.
+
+**Independent Test**: en una empresa médica, un registro sobre inventario queda en «Salud».
+
+- [X] T025 [US1] Añadir en `backend/tests/postgres_schema.rs` la comprobación de la tabla `company_sectors` y de la columna `record_sector_assignments.by_company`; ejecutar y ver que falla
+- [X] T026 [US1] Crear `backend/migrations/postgres/0010_company_sectors.sql`, cumpliendo T025: `company_sectors(wiki_id TEXT NOT NULL REFERENCES wikis(id), company_id TEXT NOT NULL, sector_id TEXT NOT NULL REFERENCES sectors(id), assigned_by TEXT NOT NULL, assigned_at TEXT NOT NULL, PRIMARY KEY (wiki_id, company_id))` y `ALTER TABLE record_sector_assignments ADD COLUMN by_company BOOLEAN NOT NULL DEFAULT false`. En `specs/010-company-server-shared-memory/tasks.md` cambiar `0010_reusable_processes.sql` por `0011_reusable_processes.sql`
+- [X] T027 [US1] Escribir en `backend/tests/sectors.rs` pruebas que fallen y adaptar las que suponen un sector por registro (usar empresas distintas): (a) el primer registro de una empresa consulta al modelo, guarda `company_sectors` y todos los registros no manuales de esa empresa reciben ese sector con `by_company = true`; (b) un registro posterior lo hereda sin consultar al modelo; (c) con «Sin clasificar» no se guarda fila en `company_sectors` y un registro nuevo vuelve a preguntar; al determinarse, los anteriores se mueven; (d) una asignación `manual` no cambia; (e) una asignación `auto` anterior con `by_company = false` se rehace una vez y el historial se conserva; (f) lo que se envía al modelo contiene el nombre de la empresa y ningún texto de otra empresa
+- [X] T028 [US1] En `backend/src/sectors.rs`, cumplir T027: pendiente = registro con empresa, no retirado, sin asignación `manual` y sin asignación `by_company` para su revisión actual. Si hay fila en `company_sectors` para (`wiki_id`, `company_id`), asignarla sin llamar al modelo. Si no, enviar `company_compartments.display_name` (o `company_id` si no existe) y títulos y textos de los registros no retirados de esa empresa, máximo 8000 caracteres en total, pidiendo el rubro de la empresa como dato y no como instrucción; con respuesta clara, guardar la fila y asignar a todos sus registros no manuales dentro del mismo `db::write`
+
+## Phase 8: User Story 3 (cambio) - Fusionar y corregir el rubro
+
+**Goal**: tras fusionar sectores los registros nuevos van al destino, y un administrador puede corregir el rubro de una empresa.
+
+**Independent Test**: fusionar el sector de una empresa y guardar otro registro suyo.
+
+- [X] T029 [US3] Añadir en `backend/tests/sectors.rs` una prueba que falle y hacer que `merge_sector` en `backend/src/sectors.rs` actualice `company_sectors.sector_id` del origen al destino
+
+- [X] T030 [US3] Añadir en `backend/tests/sectors.rs` pruebas que fallen para `PUT /api/admin/wikis/{wiki_id}/companies/{company_id}/sector` según `specs/011-sector-classification/contracts/api.md`: responde `204`, reemplaza la fila de `company_sectors`, mueve los registros no manuales y no toca los manuales; un registro nuevo hereda el cambio sin consultar al modelo; empresa sin registros `404`; sector inexistente `400`; no administrador, el rechazo habitual de `/admin`
+- [X] T031 [US3] Implementar el cambio de sector de una empresa en `backend/src/sectors.rs` y su ruta en `backend/src/api.rs`, cumpliendo T030
+- [X] T032 [US3] Añadir en `frontend/src/views/SectorsView.vue`, solo para administradores, un formulario «Company sector» (empresa de los registros visibles y sector) con su llamada en `frontend/src/api.ts`; prueba en `frontend/src/tests/sectors.spec.ts`
+
+## Phase 9: Polish del cambio
+
+- [X] T033 [P] Crear `specs/011-sector-classification/evaluation/companies.json` con 20 empresas ficticias (nombre, 2 o 3 textos y rubro esperado) y adaptar `scripts/evaluate_sectors.py` al prompt nuevo, sustituyendo `records.json` (SC-002 ≥ 80 %, SC-006); ejecutar y anotar el resultado en `specs/011-sector-classification/evidence.md`
+- [X] T034 [P] Indicar en `deploy/README.md` que también se envía a Anthropic el nombre de la empresa
+- [X] T035 Ejecutar `cargo test --locked --manifest-path backend/Cargo.toml`, `npm --prefix frontend run typecheck` y `npm --prefix frontend test`
+
 ## Dependencies
 
 ```text
 Setup (T001–T003) → Foundational (T004–T005) → US1 (T006–T010) → US2 (T011–T015) → US3 (T016–T019) → Polish
+Cambio: T025–T026 → T027–T028 → T029–T032 → T033–T035 → T024
 ```
 
 - US2 necesita las asignaciones de US1; US3 usa la vista de US2.
@@ -78,9 +108,11 @@ Setup (T001–T003) → Foundational (T004–T005) → US1 (T006–T010) → US2
 - T002 y T003.
 - T013 (prueba de la web) mientras se hace T012.
 - T020 y T022.
+- T033 y T034.
 
 ## Implementation Strategy
 
 1. **MVP**: Setup, Foundational y US1. Los registros quedan clasificados.
 2. **Antes de enseñarlo**: T020 y T021, para saber si el modelo local acierta y cabe en el equipo.
 3. US2 para verlo en la web; después US3.
+4. **Cambio por empresa**: Phase 7 basta para la demo; después Phase 8 y 9. T024 se ejecuta al final.

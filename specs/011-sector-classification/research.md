@@ -1,5 +1,15 @@
 # Research
 
+## Cambio del 2026-12-10: el sector es el rubro de la empresa
+
+- **Decisión**: se clasifica la empresa, no cada registro. El rubro se guarda una vez por wiki y empresa y todos sus registros automáticos lo heredan.
+- **Motivo**: aclaración del usuario; por registro, una empresa médica quedaba en «Comercio».
+- **Qué lee el modelo**: el nombre de la empresa y los títulos y textos de sus registros, hasta 8000 caracteres.
+- **Rubro no claro**: no se guarda; sus registros quedan «Sin clasificar» y se vuelve a preguntar cuando llegue un registro nuevo o editado. Al determinarse, se mueven todos los que no sean manuales.
+- **Registros ya clasificados**: se reclasifican una vez, añadiendo filas; el historial se conserva.
+- **Corrección**: un administrador puede cambiar el rubro de una empresa (FR-018); sin esto un error se heredaba para siempre.
+- **Alternativas**: preguntar por cada registro incluyendo el nombre de la empresa (respuestas distintas dentro de una empresa); que una persona declare el rubro (no es automático).
+
 ## Cambio del 2026-12-10: CLI de Claude en lugar de modelo local
 
 - **Decisión**: clasificar con `claude -p` y el modelo Haiku. Sustituye las decisiones sobre Ollama y `reqwest` descritas abajo, que quedan como historial.

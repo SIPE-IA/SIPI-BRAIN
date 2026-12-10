@@ -16,22 +16,23 @@ Situación de partida: [audit.md](audit.md).
 
 - Q: ¿Qué inteligencia artificial debe leer cada registro para decidir su sector? → A: Primero se eligió un modelo en el propio servidor; el 2026-12-10, tras medirlo, el usuario lo cambió por Claude (CLI, modelo Haiku), sabiendo que el texto de los registros se envía a Anthropic.
 - Q: ¿La primera versión incluye redactar procesos reutilizables? → A: No. Solo clasificar, ver los grupos por sector y corregirlos.
+- Q: ¿El sector de un registro debe salir de lo que dice ese registro o del rubro de la empresa a la que pertenece? → A: Del rubro de la empresa. Todos sus registros van a ese sector y una persona puede cambiar un registro suelto.
 
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Cada registro queda clasificado sin pedirlo (Priority: P1)
 
-Una persona guarda un registro (un RFD, una decisión o una regla de negocio) en la LLMwiki de una empresa. El sistema determina a qué sector pertenece su lógica de negocio y deja esa clasificación guardada junto al registro.
+Una persona guarda un registro (un RFD, una decisión o una regla de negocio) en la LLMwiki de una empresa. El sistema lo coloca en el sector del rubro de esa empresa y deja esa clasificación guardada junto al registro.
 
 **Why this priority**: Es la base. Sin registros clasificados no hay grupos que mostrar ni procesos que reutilizar.
 
-**Independent Test**: Guardar un registro sobre pedidos de equipos médicos y otro sobre conciliación bancaria, y comprobar que cada uno aparece con su sector.
+**Independent Test**: Guardar en una empresa médica un registro sobre pedidos e inventario, y en un banco otro sobre conciliación; comprobar que aparecen en «Salud» y en «Banca y finanzas».
 
 **Acceptance Scenarios**:
 
-1. **Given** una empresa con LLMwiki, **When** se guarda un registro con lógica claramente médica, **Then** el registro queda clasificado como «Salud» y marcado como clasificación automática.
-2. **Given** un registro cuyo contenido no permite decidir, **When** se guarda, **Then** queda como «Sin clasificar» y no se le asigna un sector por aproximación.
-5. **Given** un registro con lógica clara de un sector que no existe todavía (por ejemplo, logística), **When** se guarda, **Then** el sistema crea el sector, clasifica el registro en él y lo marca como sector nuevo.
+1. **Given** una empresa médica, **When** se guarda un registro suyo, aunque trate de pedidos o inventario, **Then** queda clasificado como «Salud» y marcado como clasificación automática.
+2. **Given** una empresa cuyo rubro no se puede determinar, **When** se guarda un registro suyo, **Then** queda como «Sin clasificar» y no se le asigna un sector por aproximación.
+5. **Given** una empresa de un rubro que no existe todavía (por ejemplo, logística), **When** se guarda un registro suyo, **Then** el sistema crea el sector, clasifica el registro en él y lo marca como sector nuevo.
 3. **Given** que la clasificación no está disponible, **When** se guarda un registro, **Then** el registro se guarda igual y queda pendiente de clasificar.
 4. **Given** registros anteriores a esta función, **When** se activa, **Then** quedan clasificados sin modificar su contenido.
 
@@ -64,6 +65,7 @@ Una persona autorizada cambia el sector de un registro mal clasificado. La corre
 
 1. **Given** un registro clasificado automáticamente, **When** una persona con permiso de escritura cambia el sector, **Then** queda registrado quién lo cambió y cuándo.
 2. **Given** un sector corregido a mano, **When** se vuelve a clasificar, **Then** no se sobrescribe.
+3. **Given** una empresa clasificada en un rubro equivocado, **When** una persona administradora cambia el sector de la empresa, **Then** sus registros no corregidos a mano pasan a ese sector y los nuevos lo heredan.
 
 ---
 
@@ -84,9 +86,9 @@ Cuando varios registros de un sector describen el mismo tipo de proceso, el sist
 
 ### Edge Cases
 
-- Un registro toca dos sectores (por ejemplo, un seguro médico): se guarda solo el sector principal.
-- Una empresa opera en varios sectores: la clasificación es por registro, no por empresa.
-- El registro es genérico (convención de código, plantilla interna): queda «Sin clasificar».
+- Un registro trata un tema de otro sector (pedidos en una empresa médica): sigue el rubro de la empresa.
+- Una empresa opera en varios rubros: se usa el principal; una persona puede cambiar registros sueltos.
+- El registro es genérico (convención de código, plantilla interna): sigue igualmente el rubro de su empresa.
 - El sistema crea un sector casi igual a otro («Salud» y «Médico»): debe reutilizar el existente; si aun así se duplican, un administrador los fusiona.
 - Se retira o revoca un registro: deja de contar en su grupo.
 - Se edita un registro: se vuelve a clasificar, salvo corrección manual.
@@ -96,28 +98,30 @@ Cuando varios registros de un sector describen el mismo tipo de proceso, el sist
 
 ### Functional Requirements
 
-- **FR-001**: El sistema DEBE clasificar automáticamente por sector cada registro nuevo o editado de una LLMwiki de empresa.
+- **FR-001**: El sistema DEBE clasificar automáticamente cada registro nuevo o editado de una LLMwiki de empresa en el sector del rubro de esa empresa. Todos los registros automáticos de una empresa DEBEN compartir sector.
 - **FR-002**: La clasificación DEBE quedar guardada con el registro e indicar sector, si fue automática o manual, y la fecha.
-- **FR-003**: El sistema DEBE partir de un catálogo inicial (Salud, Banca y finanzas, Comercio, Manufactura, Sector público y Sin clasificar) y DEBE crear un sector nuevo por sí mismo cuando un registro tenga una lógica clara que ninguno cubra.
+- **FR-003**: El sistema DEBE partir de un catálogo inicial (Salud, Banca y finanzas, Comercio, Manufactura, Sector público y Sin clasificar) y DEBE crear un sector nuevo por sí mismo cuando el rubro de una empresa sea claro y ninguno lo cubra.
 - **FR-004**: Una persona administradora DEBE poder crear, renombrar y fusionar sectores; al fusionar, ningún registro queda sin sector.
 - **FR-016**: Antes de crear un sector, el sistema DEBE reutilizar uno existente si significa lo mismo.
 - **FR-017**: El nombre y la descripción de un sector son visibles para todos, por lo que NO DEBEN contener nombres de empresa, cliente, proyecto o persona.
-- **FR-005**: Si la confianza es insuficiente, el sistema DEBE dejar el registro «Sin clasificar».
+- **FR-005**: Si no puede determinar el rubro de la empresa con confianza suficiente, el sistema DEBE dejar sus registros «Sin clasificar».
 - **FR-006**: Un fallo de clasificación NO DEBE impedir ni retrasar el guardado del registro.
 - **FR-007**: La clasificación NO DEBE modificar el contenido del registro ni sus fuentes.
 - **FR-008**: La clasificación NO DEBE conceder acceso; las vistas y conteos DEBEN respetar los permisos de quien consulta.
 - **FR-009**: Una persona con permiso de escritura DEBE poder corregir el sector, y la corrección DEBE prevalecer.
+- **FR-018**: Una persona administradora DEBE poder cambiar el sector de una empresa. El cambio se aplica a sus registros no corregidos a mano y a los futuros, y prevalece sobre el rubro deducido.
 - **FR-010**: El sistema DEBE clasificar los registros existentes al activar la función.
 - **FR-011**: La web DEBE mostrar los registros agrupados por sector en una sección propia, «Sectors».
 - **FR-012** *(aplazado)*: Un proceso reutilizable NO DEBE contener datos que identifiquen la empresa, el cliente o el proyecto de origen.
 - **FR-013** *(aplazado)*: Un proceso reutilizable DEBE ser aprobado por una persona antes de ser visible fuera de su origen.
-- **FR-014**: La clasificación y la creación de sectores las hace Claude mediante su CLI instalado en el servidor. El título y el texto de cada registro de empresa se envían a Anthropic; sin `SIPIBRAIN_SECTOR_MODEL` no se envía nada. El modelo se invoca sin herramientas ni servidores MCP y sin guardar la sesión.
+- **FR-014**: La clasificación y la creación de sectores las hace Claude mediante su CLI instalado en el servidor. Para deducir el rubro se envían a Anthropic el nombre de la empresa y los títulos y textos de sus registros (hasta 8000 caracteres, de una sola empresa por consulta); sin `SIPIBRAIN_SECTOR_MODEL` no se envía nada. El modelo se invoca sin herramientas ni servidores MCP y sin guardar la sesión.
 - **FR-015**: Cada clasificación y corrección DEBE quedar en el historial.
 
 ### Key Entities
 
 - **Sector**: Categoría de lógica de negocio, con nombre y descripción de qué incluye.
 - **Clasificación**: Relación entre un registro y un sector, con origen automático o manual, autor y fecha.
+- **Rubro de la empresa**: Sector de una empresa dentro de una LLMwiki, deducido por el sistema o fijado por una persona administradora.
 - **Propuesta de proceso reutilizable**: Texto generalizado de un sector, con estado propuesta, aprobada, rechazada o revocada.
 
 ## Success Criteria *(mandatory)*
@@ -125,7 +129,7 @@ Cuando varios registros de un sector describen el mismo tipo de proceso, el sist
 ### Measurable Outcomes
 
 - **SC-001**: Con el modelo disponible, cada registro nuevo tiene sector o «Sin clasificar» en menos de un minuto.
-- **SC-002**: En un conjunto de prueba de 50 registros ficticios, al menos 80 % recibe el sector esperado.
+- **SC-002**: En un conjunto de prueba de al menos 20 empresas ficticias, al menos 80 % recibe el rubro esperado.
 - **SC-003**: Ningún usuario ve en los grupos registros o conteos de empresas sin permiso (0 casos en las pruebas).
 - **SC-004** *(aplazado)*: Ninguna propuesta aprobada en las pruebas contiene nombres de empresa, cliente o proyecto de origen (0 casos).
 - **SC-005**: Una persona corrige un sector en menos de 30 segundos.
@@ -134,7 +138,9 @@ Cuando varios registros de un sector describen el mismo tipo de proceso, el sist
 ## Assumptions
 
 - El sistema crea sectores nuevos sin aprobación previa (decisión del usuario, 2026-12-10); un administrador los corrige después.
+- El rubro de la empresa lo deduce el sistema de su nombre y de sus registros; nadie tiene que declararlo.
 - Esta función reemplaza la historia 5 de la spec 010 (agrupación por afinidad al vuelo). La spec 010 no se ha modificado todavía.
 - La primera versión comprende las historias 1 a 3. La historia 4, cuando se retome, se apoyará en la aprobación de procesos reutilizables de la historia 4 de la spec 010.
 - Los permisos y el aprobador global son los que ya existen.
 - Las pruebas usan datos ficticios.
+- La autorización de SIPECOM para usar datos reales cubre demostraciones; enviarlos a Anthropic en uso normal está pendiente de su confirmación.

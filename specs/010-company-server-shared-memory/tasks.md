@@ -99,7 +99,7 @@ Bloquea US3 y US4.
 
 **Independent Test**: proponer desde la empresa A, aprobar para B, y comprobar que en B no aparece ningún dato de A.
 
-- [ ] T040 [US4] Crear `backend/migrations/postgres/0010_reusable_processes.sql` con `reusable_processes(id, title, body_markdown, origin_agent_id, target_wiki_id, target_company_id, proposed_by, proposed_at, status, decided_by, decided_at, result_record_id)` y `status` en `proposed`, `approved`, `rejected`, `revoked`; actualizar `backend/src/db.rs`
+- [ ] T040 [US4] Crear `backend/migrations/postgres/0011_reusable_processes.sql` con `reusable_processes(id, title, body_markdown, origin_agent_id, target_wiki_id, target_company_id, proposed_by, proposed_at, status, decided_by, decided_at, result_record_id)` y `status` en `proposed`, `approved`, `rejected`, `revoked`; actualizar `backend/src/db.rs`
 - [ ] T041 [P] [US4] Pruebas en `backend/tests/reusable_processes.rs`: solo un usuario activo en `company_permission_managers` (rol global) decide; sin aprobar no es visible; aprobar crea un registro en el destino; las lecturas del destino no exponen agente ni empresa de origen; el nombre o identificador de la empresa de origen en el texto hace rechazar la propuesta; revocar retira el registro
 - [ ] T042 [US4] Implementar proponer, listar, decidir y revocar en `backend/src/services.rs` y sus rutas en `backend/src/api.rs`, cumpliendo T041
 - [ ] T043 [US4] Crear `frontend/src/views/ReusableProcessesView.vue` mostrando el contenido exacto a aprobar, con ruta en `frontend/src/App.vue` y prueba en `frontend/src/tests/reusable-processes.spec.ts`

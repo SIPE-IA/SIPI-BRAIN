@@ -94,3 +94,26 @@ test('an administrator can merge two sectors', async () => {
     app.unmount()
   }
 })
+
+test('an administrator can change the sector of a whole company', async () => {
+  let saved: unknown
+  const app = await open('admin', (url, init) => {
+    if (url === '/api/sectors') return jsonResponse(overview())
+    if (url === '/api/admin/wikis/insight/companies/acme/sector' && init?.method === 'PUT') {
+      saved = JSON.parse(String(init.body))
+      return new Response(null, { status: 204 })
+    }
+  })
+  try {
+    // Both records belong to one company, so it is listed once.
+    expect(app.get('select[name=company]').findAll('option')).toHaveLength(2)
+    await app.get('select[name=company]').setValue('insight/acme')
+    await app.get('select[name="company-sector"]').setValue('salud')
+    await app.get('form[name=company-sector]').trigger('submit')
+    await flushPromises()
+    expect(saved).toEqual({ sector_id: 'salud' })
+    expect(app.text()).toContain('Company sector saved.')
+  } finally {
+    app.unmount()
+  }
+})

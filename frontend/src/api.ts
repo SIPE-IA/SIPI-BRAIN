@@ -218,6 +218,10 @@ export class ApiClient {
     return this.request(`/wikis/${encodeURIComponent(wikiId)}/records/${encodeURIComponent(recordId)}/sector`, { sector_id: sectorId }, 204, 'PUT')
   }
 
+  setCompanySector(wikiId: string, companyId: string, sectorId: string): Promise<void> {
+    return this.request(`/admin/wikis/${encodeURIComponent(wikiId)}/companies/${encodeURIComponent(companyId)}/sector`, { sector_id: sectorId }, 204, 'PUT')
+  }
+
   createSector(name: string): Promise<{ id: string }> {
     return this.request('/admin/sectors', { name }, 201)
   }

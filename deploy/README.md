@@ -57,7 +57,7 @@ New-NetFirewallRule -DisplayName 'SIPI Brain HTTPS' -Direction Inbound -Protocol
 
 ## Clasificación por sector (opcional)
 
-Clasifica cada registro de empresa con Claude. **El título y el texto del registro se envían a Anthropic.**
+Claude deduce el rubro de cada empresa y todos sus registros quedan en ese sector. **El nombre de la empresa y los títulos y textos de sus registros se envían a Anthropic.**
 
 1. Instalar el CLI de Claude e iniciar sesión con la misma cuenta del sistema que ejecuta SIPI Brain.
 2. Definir en el servicio la variable `SIPIBRAIN_SECTOR_MODEL=haiku` y reiniciarlo.

@@ -1,0 +1,162 @@
+[
+ {
+  "company": "Clínica Santa Elena",
+  "expected": "Salud",
+  "records": [
+   "El inventario de la bodega se repone al llegar al mínimo",
+   "Las citas se confirman un día antes con el paciente"
+  ]
+ },
+ {
+  "company": "Distribuidora Medivital",
+  "expected": "Salud",
+  "records": [
+   "Los pedidos de bombas de infusión requieren número de serie",
+   "La facturación sale al despachar desde bodega"
+  ]
+ },
+ {
+  "company": "Laboratorios Andinos",
+  "expected": "Salud",
+  "records": [
+   "Los resultados de exámenes de sangre se entregan en 24 horas",
+   "Los commits siguen el formato convencional"
+  ]
+ },
+ {
+  "company": "Centro Dental Sonríe",
+  "expected": "Salud",
+  "records": [
+   "Cada tratamiento se cobra en cuotas",
+   "La historia clínica se actualiza al cerrar la consulta"
+  ]
+ },
+ {
+  "company": "Cooperativa Ahorro Austral",
+  "expected": "Banca y finanzas",
+  "records": [
+   "La conciliación corre cada noche",
+   "El crédito requiere evaluación de riesgo"
+  ]
+ },
+ {
+  "company": "Banco del Litoral",
+  "expected": "Banca y finanzas",
+  "records": [
+   "El portal web usa autenticación de dos factores",
+   "La tarjeta se bloquea tras tres intentos fallidos"
+  ]
+ },
+ {
+  "company": "Seguros Cóndor",
+  "expected": "Banca y finanzas",
+  "records": [
+   "La póliza se renueva si la prima está pagada",
+   "Los siniestros médicos se revisan en 48 horas"
+  ]
+ },
+ {
+  "company": "Supermercados La Cosecha",
+  "expected": "Comercio",
+  "records": [
+   "La promoción dos por uno no se acumula",
+   "El punto de venta sincroniza al cierre"
+  ]
+ },
+ {
+  "company": "Moda Urbana Store",
+  "expected": "Comercio",
+  "records": [
+   "Las devoluciones se aceptan en 30 días",
+   "El carrito aplica descuento por volumen"
+  ]
+ },
+ {
+  "company": "Ferretería El Tornillo",
+  "expected": "Comercio",
+  "records": [
+   "El mayorista asigna lista de precios por cliente",
+   "El catálogo oculta productos sin existencias"
+  ]
+ },
+ {
+  "company": "Plásticos del Pacífico",
+  "expected": "Manufactura",
+  "records": [
+   "La extrusora se calibra antes de cambiar de molde",
+   "Cada lote queda trazado hasta la materia prima"
+  ]
+ },
+ {
+  "company": "Metalmecánica Quitumbe",
+  "expected": "Manufactura",
+  "records": [
+   "La orden de fabricación consume materia prima según la receta",
+   "El turno registra la merma al terminar"
+  ]
+ },
+ {
+  "company": "Textiles Imbabura",
+  "expected": "Manufactura",
+  "records": [
+   "La línea se detiene si falla la inspección de calidad",
+   "El sistema de nómina se actualiza cada quincena"
+  ]
+ },
+ {
+  "company": "Municipio de San Rafael",
+  "expected": "Sector público",
+  "records": [
+   "El permiso de construcción se aprueba en línea",
+   "El impuesto predial se paga con la clave catastral"
+  ]
+ },
+ {
+  "company": "Registro Civil Provincial",
+  "expected": "Sector público",
+  "records": [
+   "La partida de nacimiento se emite en línea",
+   "Los turnos se agendan por el portal"
+  ]
+ },
+ {
+  "company": "Ministerio de Transporte",
+  "expected": "Sector público",
+  "records": [
+   "La multa de tránsito se impugna ante el juez",
+   "La matrícula vehicular se renueva cada año"
+  ]
+ },
+ {
+  "company": "TransCarga Express",
+  "expected": "Logística",
+  "records": [
+   "Las rutas de camiones se optimizan por ventana de entrega",
+   "El conductor confirma la entrega con firma"
+  ]
+ },
+ {
+  "company": "Universidad del Valle",
+  "expected": "Educación",
+  "records": [
+   "La matrícula se paga antes de elegir materias",
+   "Las notas se publican al cierre del semestre"
+  ]
+ },
+ {
+  "company": "Hotel Mirador del Mar",
+  "expected": "Turismo",
+  "records": [
+   "La reserva se cancela sin costo hasta 48 horas antes",
+   "La habitación se entrega a las tres de la tarde"
+  ]
+ },
+ {
+  "company": "Proyecto Interno",
+  "expected": "Sin clasificar",
+  "records": [
+   "Usar cuatro espacios de indentación",
+   "La reunión de equipo es los lunes"
+  ]
+ }
+]

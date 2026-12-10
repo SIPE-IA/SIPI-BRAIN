@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ApiClient, errorMessage } from '../api'
 import type { SectorOverview, SectorRecord, User } from '../types'
 
@@ -12,6 +12,17 @@ const newName = ref('')
 const managed = ref('')
 const renameTo = ref('')
 const mergeInto = ref('')
+const company = ref('')
+const companySector = ref('')
+// Companies of the visible records, as "wiki/company"; neither id can contain a slash.
+const companies = computed(() => [...new Set(
+  (overview.value?.groups ?? []).flatMap(group => group.records.map(record => `${record.wiki_id}/${record.company_id}`)),
+)].sort())
+
+function saveCompanySector() {
+  const [wikiId, companyId] = company.value.split('/')
+  return save(() => props.api.setCompanySector(wikiId!, companyId!, companySector.value), 'Company sector saved.')
+}
 
 async function load() {
   busy.value = true
@@ -81,6 +92,22 @@ onMounted(load)
 
       <section v-if="user.role === 'admin'" aria-labelledby="manage-sectors-heading">
         <h3 id="manage-sectors-heading">Manage sectors</h3>
+        <form name="company-sector" @submit.prevent="saveCompanySector">
+          <label>Company
+            <select v-model="company" name="company" required :disabled="busy">
+              <option value="">Choose a company</option>
+              <option v-for="item in companies" :key="item" :value="item">{{ item.split('/')[1] }} ({{ item.split('/')[0] }})</option>
+            </select>
+          </label>
+          <label>Company sector
+            <select v-model="companySector" name="company-sector" required :disabled="busy">
+              <option value="">Choose a sector</option>
+              <option v-for="sector in overview.sectors" :key="sector.id" :value="sector.id">{{ sector.name }}</option>
+            </select>
+          </label>
+          <button type="submit" :disabled="busy || !company || !companySector">Save company sector</button>
+        </form>
+        <p>Records corrected one by one keep their own sector.</p>
         <form name="sector-create" @submit.prevent="save(async () => { await api.createSector(newName); newName = '' }, 'Sector created.')">
           <label>New sector name<input v-model="newName" name="name" required minlength="3" maxlength="40" :disabled="busy" /></label>
           <button type="submit" :disabled="busy">Create sector</button>

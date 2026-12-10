@@ -379,3 +379,30 @@ async fn sector_tables_start_with_five_sectors_and_reject_duplicates() {
     assert_eq!(assignments, 0);
     fixture.cleanup().unwrap();
 }
+
+#[tokio::test]
+async fn a_company_has_one_sector_per_wiki() {
+    let fixture = DisposablePostgres::start().await.unwrap();
+    let pool = fixture.pool();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations/postgres");
+    let migrations = sqlx::migrate::Migrator::new(path.as_path()).await.unwrap();
+    migrations.run(pool).await.unwrap();
+    let columns: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns WHERE (table_name = 'company_sectors'
+            AND column_name IN ('wiki_id','company_id','sector_id','assigned_by','assigned_at'))
+         OR (table_name = 'record_sector_assignments' AND column_name = 'by_company')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(columns, 6);
+    let key: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint
+         WHERE conrelid = 'company_sectors'::regclass AND contype = 'p'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(key, "PRIMARY KEY (wiki_id, company_id)");
+    fixture.cleanup().unwrap();
+}

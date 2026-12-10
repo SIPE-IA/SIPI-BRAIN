@@ -23,12 +23,12 @@ impl Model {
         #[cfg(windows)]
         let (name, script) = (
             "claude.cmd",
-            "@echo off\r\necho %* > \"%~dp0args.txt\"\r\ntype \"%~dp0reply.json\"\r\n",
+            "@echo off\r\necho %* > \"%~dp0args.txt\"\r\nfindstr \"^\" > \"%~dp0input.txt\"\r\ntype \"%~dp0reply.json\"\r\n",
         );
         #[cfg(not(windows))]
         let (name, script) = (
             "claude",
-            "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > /dev/null\ncat \"$d/reply.json\"\n",
+            "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/input.txt\"\ncat \"$d/reply.json\"\n",
         );
         let program = dir.join(name);
         std::fs::write(&program, script).unwrap();
@@ -48,6 +48,15 @@ impl Model {
 
     fn answers(&self, sector: &str) {
         self.prints(&json!({"sector": sector}).to_string(), false);
+    }
+
+    /// Any call from now on fails, so a success proves the model was not asked.
+    fn signs_out(&self) {
+        self.prints("Not logged in", true);
+    }
+
+    fn received(&self) -> String {
+        String::from_utf8_lossy(&std::fs::read(self.dir.join("input.txt")).unwrap()).into_owned()
     }
 
     async fn classify(&self, c: &TestClient, skips: &mut Skips) -> Step {
@@ -169,7 +178,7 @@ async fn a_company_record_gets_the_sector_the_model_answers() {
 }
 
 #[tokio::test]
-async fn the_model_can_leave_a_record_unclassified_or_create_a_sector() {
+async fn an_unclear_company_is_asked_again_and_then_all_its_records_move() {
     let mut c = companies().await;
     let model = Model::start().await;
     let mut skips = Skips::default();
@@ -178,18 +187,71 @@ async fn the_model_can_leave_a_record_unclassified_or_create_a_sector() {
     model.answers("Sin clasificar");
     model.classify(&c, &mut skips).await;
     assert_eq!(current(&c, &unclear).await.0, None);
+    assert_eq!(count(&c, "SELECT count(*) FROM company_sectors").await, 0);
+    assert_eq!(model.classify(&c, &mut skips).await, Step::Idle);
 
     let trucks = company_record(&mut c, "company-a", "Truck routes").await;
     model.answers("Logística");
     model.classify(&c, &mut skips).await;
     assert_eq!(current(&c, &trucks).await.0.as_deref(), Some("Logística"));
+    assert_eq!(current(&c, &unclear).await.0.as_deref(), Some("Logística"));
     assert_eq!(count(&c, "SELECT count(*) FROM sectors WHERE created_by_system").await, 1);
 
-    let more = company_record(&mut c, "company-a", "More routes").await;
+    let other = company_record(&mut c, "company-b", "More routes").await;
     model.answers("LOGÍSTICA");
     model.classify(&c, &mut skips).await;
-    assert_eq!(current(&c, &more).await.0.as_deref(), Some("Logística"));
+    assert_eq!(current(&c, &other).await.0.as_deref(), Some("Logística"));
     assert_eq!(count(&c, "SELECT count(*) FROM sectors").await, 6);
+}
+
+#[tokio::test]
+async fn all_records_of_a_company_share_its_sector() {
+    let mut c = companies().await;
+    let model = Model::start().await;
+    let mut skips = Skips::default();
+    let orders = company_record(&mut c, "company-a", "Medical orders").await;
+    let stock = company_record(&mut c, "company-a", "Warehouse stock").await;
+    let manual = company_record(&mut c, "company-a", "Chosen by hand").await;
+    let path = format!("/api/wikis/insight/records/{manual}/sector");
+    c.request("PUT", &path, json!({"sector_id": "comercio"}), Some(common::ORIGIN), true).await;
+    company_record(&mut c, "company-b", "Bank secret").await;
+
+    model.answers("Salud");
+    assert_eq!(model.classify(&c, &mut skips).await, Step::Classified);
+    let sent = model.received();
+    assert!(sent.contains("Acme") && sent.contains("Medical orders") && sent.contains("Warehouse stock"), "{sent}");
+    assert!(!sent.contains("Bank secret") && !sent.contains("Globex"), "{sent}");
+    assert_eq!(current(&c, &orders).await.0.as_deref(), Some("Salud"));
+    assert_eq!(current(&c, &stock).await.0.as_deref(), Some("Salud"));
+    assert_eq!(current(&c, &manual).await, (Some("Comercio".into()), "manual".into()));
+
+    model.answers("Banca y finanzas");
+    model.classify(&c, &mut skips).await;
+    let later = company_record(&mut c, "company-a", "Git rules").await;
+    model.signs_out();
+    assert_eq!(model.classify(&c, &mut skips).await, Step::Classified);
+    assert_eq!(current(&c, &later).await.0.as_deref(), Some("Salud"));
+}
+
+#[tokio::test]
+async fn a_record_classified_by_its_own_text_is_redone_once() {
+    let mut c = companies().await;
+    let model = Model::start().await;
+    let mut skips = Skips::default();
+    let record = company_record(&mut c, "company-a", "Inventory").await;
+    sqlx::query(
+        "INSERT INTO record_sector_assignments(record_id,revision_id,sector_id,source,assigned_by,assigned_at)
+         SELECT id, head_revision_id, 'comercio', 'auto', 'haiku', '2026-12-10T00:00:00Z' FROM records WHERE id = $1",
+    )
+    .bind(&record)
+    .execute(&c.pool)
+    .await
+    .unwrap();
+    model.answers("Salud");
+    assert_eq!(model.classify(&c, &mut skips).await, Step::Classified);
+    assert_eq!(model.classify(&c, &mut skips).await, Step::Idle);
+    assert_eq!(current(&c, &record).await.0.as_deref(), Some("Salud"));
+    assert_eq!(count(&c, "SELECT count(*) FROM record_sector_assignments").await, 2);
 }
 
 #[tokio::test]
@@ -288,9 +350,10 @@ async fn groups_only_show_what_the_person_can_read() {
     company_record(&mut c, "company-b", "Bank").await;
     model.answers("Banca y finanzas");
     model.classify(&c, &mut skips).await;
-    company_record(&mut c, "company-b", "Unclear").await;
-    model.answers("Sin clasificar");
+    let unclear = company_record(&mut c, "company-b", "Unclear").await;
     model.classify(&c, &mut skips).await;
+    let path = format!("/api/wikis/insight/records/{unclear}/sector");
+    c.request("PUT", &path, json!({"sector_id": null}), Some(common::ORIGIN), true).await;
     company_record(&mut c, "company-a", "Waiting").await;
 
     let all = c.get("/api/sectors").await;
@@ -372,8 +435,48 @@ async fn an_administrator_creates_renames_and_merges_sectors() {
     assert_eq!(merged.status, 204, "{}", merged.body);
     assert_eq!(current(&c, &record).await, (Some("Salud".into()), "auto".into()));
 
+    // The company follows the merge, without asking the model again.
     let next = company_record(&mut c, "company-a", "Another clinic").await;
+    model.signs_out();
+    assert_eq!(model.classify(&c, &mut skips).await, Step::Classified);
+    assert_eq!(current(&c, &next).await.0.as_deref(), Some("Salud"));
+
+    // A model that still uses the old name lands in the destination.
+    let other = company_record(&mut c, "company-b", "Hospital").await;
     model.answers("Servicios médicos");
     model.classify(&c, &mut skips).await;
-    assert_eq!(current(&c, &next).await.0.as_deref(), Some("Salud"));
+    assert_eq!(current(&c, &other).await.0.as_deref(), Some("Salud"));
+}
+
+#[tokio::test]
+async fn an_administrator_changes_the_sector_of_a_company() {
+    let mut c = companies().await;
+    let model = Model::start().await;
+    let mut skips = Skips::default();
+    let record = company_record(&mut c, "company-a", "Orders").await;
+    let manual = company_record(&mut c, "company-a", "Chosen by hand").await;
+    model.answers("Comercio");
+    model.classify(&c, &mut skips).await;
+    let path = format!("/api/wikis/insight/records/{manual}/sector");
+    c.request("PUT", &path, json!({"sector_id": "banca"}), Some(common::ORIGIN), true).await;
+
+    let company = "/api/admin/wikis/insight/companies/company-a/sector";
+    let denied = c.request("PUT", company, json!({"sector_id": "salud"}), Some(common::ORIGIN), true).await;
+    assert_eq!(denied.status, 403, "{}", denied.body);
+    let mut admin = c.fork("admin").await;
+    let unknown = admin
+        .request("PUT", "/api/admin/wikis/insight/companies/nobody/sector", json!({"sector_id": "salud"}), Some(common::ORIGIN), true)
+        .await;
+    assert_eq!(unknown.status, 404, "{}", unknown.body);
+    let bad = admin.request("PUT", company, json!({"sector_id": "nope"}), Some(common::ORIGIN), true).await;
+    assert_eq!(bad.status, 400);
+    let saved = admin.request("PUT", company, json!({"sector_id": "salud"}), Some(common::ORIGIN), true).await;
+    assert_eq!(saved.status, 204, "{}", saved.body);
+    assert_eq!(current(&c, &record).await, (Some("Salud".into()), "auto".into()));
+    assert_eq!(current(&c, &manual).await, (Some("Banca y finanzas".into()), "manual".into()));
+
+    let later = company_record(&mut c, "company-a", "Later").await;
+    model.signs_out();
+    assert_eq!(model.classify(&c, &mut skips).await, Step::Classified);
+    assert_eq!(current(&c, &later).await.0.as_deref(), Some("Salud"));
 }
