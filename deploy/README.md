@@ -2,7 +2,7 @@
 
 Instala SIPI Brain y un proxy HTTPS como servicios de Windows. Solo el puerto 443 queda visible en la red.
 
-> Usar únicamente datos sintéticos hasta que SIPECOM apruebe las políticas de datos.
+> SIPECOM autorizó el 2026-12-10 usar datos reales de clientes en demostraciones. Nunca se guardan secretos ni credenciales.
 
 ## Requisitos
 

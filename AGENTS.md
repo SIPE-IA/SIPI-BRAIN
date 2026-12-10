@@ -21,6 +21,7 @@ specs/001-sipibrain-collective-memory/tasks.md; no presentar tareas pendientes c
 - Conservar fuentes originales; distinguir hechos, decisiones y suposiciones.
 - Aislar wikis por agente; compartir solo mediante mediación autorizada.
 - No guardar secretos en código, memoria, prompts ni registros.
+- [010] SIPECOM autorizó el 2026-12-10 usar datos reales de clientes en demostraciones; las pruebas automatizadas siguen usando datos sintéticos.
 - Verificar cambios con pruebas y declarar comprobaciones pendientes.
 - [003] La verificación de conexión de agentes depende únicamente del catálogo aprobado y activo del entorno (incluido `port` de solo lectura); nunca aceptar puertos desde el cliente ni habilitar el doble sintético fuera de `local-connection-fixture` + `SIPIBRAIN_LOCAL_FIXTURE_CATALOG` en loopback.
 - [004] Mantener la tipografía IBM Plex Sans y su licencia como recursos locales; centralizar la base visual común en `frontend/src/styles/office-executive.css`.
