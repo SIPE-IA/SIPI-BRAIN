@@ -4,17 +4,17 @@
 
 ## Summary
 
-Una tarea en segundo plano dentro de `sipibrain serve` busca registros de empresa sin sector, pregunta a un modelo local (Ollama) a qué sector pertenecen y guarda la respuesta. Si ningún sector encaja, crea uno. La web muestra los grupos y permite corregir. Alcance: historias 1 a 3; la 4 está aplazada. Decisiones en [research.md](research.md).
+Una tarea en segundo plano dentro de `sipibrain serve` busca registros de empresa sin sector, pregunta a Claude (CLI) a qué sector pertenecen y guarda la respuesta. Si ningún sector encaja, crea uno. La web muestra los grupos y permite corregir. Alcance: historias 1 a 3; la 4 está aplazada. Decisiones en [research.md](research.md).
 
 ## Technical Context
 
 **Language/Version**: Rust 1.98 (backend), TypeScript + Vue 3 (frontend)
 
-**Primary Dependencies**: Axum, SQLx; nueva: `reqwest` (solo HTTP a loopback, sin TLS); Ollama instalado aparte
+**Primary Dependencies**: Axum, SQLx; CLI de Claude instalado aparte
 
 **Storage**: PostgreSQL 18, migración `0009_sectors.sql`
 
-**Testing**: `cargo test` con un Ollama simulado; `vitest`; un conjunto de 50 textos ficticios para medir el modelo real
+**Testing**: `cargo test` con un CLI simulado; `vitest`; un conjunto de 50 textos ficticios para medir el modelo real
 
 **Target Platform**: Servidor Windows de la empresa; PC local para la demo
 
@@ -22,7 +22,7 @@ Una tarea en segundo plano dentro de `sipibrain serve` busca registros de empres
 
 **Performance Goals**: Registro clasificado en menos de un minuto (SC-001), sin retrasar el guardado
 
-**Constraints**: Sin servicios externos (FR-014); la dirección de Ollama debe ser loopback
+**Constraints**: El texto se envía a Anthropic (FR-014); el CLI se invoca sin herramientas
 
 **Scale/Scope**: Cientos a pocos miles de registros; un registro a la vez
 

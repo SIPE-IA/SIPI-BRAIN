@@ -1,4 +1,4 @@
-"""Measures how well a local Ollama model classifies records by sector (spec 011, SC-002/SC-006).
+"""Measures how well a Claude model classifies records by sector (spec 011, SC-002/SC-006).
 
     python scripts/evaluate_sectors.py <model>
 
@@ -6,9 +6,10 @@ Keep the prompt in step with `prompt()` in backend/src/sectors.rs.
 """
 
 import json
+import subprocess
 import sys
+import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,18 +41,20 @@ def prompt(sectors: dict[str, str], text: str) -> str:
 
 
 def ask(model: str, text: str) -> str:
-    body = {
-        "model": model,
-        "prompt": text,
-        "stream": False,
-        "options": {"temperature": 0},
-        "format": {"type": "object", "properties": {"sector": {"type": "string"}}, "required": ["sector"]},
-    }
-    request = urllib.request.Request(
-        "http://127.0.0.1:11434/api/generate", json.dumps(body).encode(), {"Content-Type": "application/json"}
+    # Same flags as `Classifier::ask` in backend/src/sectors.rs.
+    command = [
+        "claude", "-p", "--output-format", "json", "--model", model,
+        "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
+        "--system-prompt", "Eres un clasificador. Responde solo JSON.",
+    ]
+    output = subprocess.run(
+        command, input=text, capture_output=True, encoding="utf-8", timeout=60, cwd=tempfile.gettempdir()
     )
-    with urllib.request.urlopen(request, timeout=300) as reply:
-        return json.loads(json.load(reply)["response"])["sector"].strip()
+    reply = json.loads(output.stdout)
+    if reply["is_error"]:
+        raise SystemExit(f"The Claude CLI failed: {reply['result']}")
+    result = reply["result"]
+    return json.loads(result[result.index("{") : result.rindex("}") + 1])["sector"].strip()
 
 
 def main() -> None:

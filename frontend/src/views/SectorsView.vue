@@ -59,7 +59,7 @@ onMounted(load)
 
     <template v-if="overview">
       <p v-if="overview.classifier === 'disabled'" role="status">Automatic classification is turned off.</p>
-      <p v-if="overview.classifier === 'unavailable'" role="status">The local model is not answering. Records will be classified later.</p>
+      <p v-if="overview.classifier === 'unavailable'" role="status">The classification model is not answering. Records will be classified later.</p>
       <p v-if="overview.pending" role="status">{{ overview.pending }} records waiting to be classified.</p>
       <p v-if="overview.groups.length === 0">No classified records yet.</p>
 

@@ -57,14 +57,14 @@ New-NetFirewallRule -DisplayName 'SIPI Brain HTTPS' -Direction Inbound -Protocol
 
 ## Clasificación por sector (opcional)
 
-Clasifica cada registro de empresa con un modelo que corre en el mismo servidor; el texto no sale del equipo.
+Clasifica cada registro de empresa con Claude. **El título y el texto del registro se envían a Anthropic.**
 
-1. Instalar [Ollama](https://ollama.com) y descargar un modelo: `ollama pull <modelo>`.
-2. Definir en el servicio de SIPI Brain la variable `SIPIBRAIN_SECTOR_MODEL=<modelo>` y reiniciarlo.
+1. Instalar el CLI de Claude e iniciar sesión con la misma cuenta del sistema que ejecuta SIPI Brain.
+2. Definir en el servicio la variable `SIPIBRAIN_SECTOR_MODEL=haiku` y reiniciarlo.
 
-`SIPIBRAIN_OLLAMA_URL` es opcional (por defecto `http://127.0.0.1:11434`) y solo admite direcciones del propio equipo. Sin modelo configurado, los registros se guardan igual y quedan pendientes.
+`SIPIBRAIN_CLAUDE_BIN` es opcional: ruta del CLI si no está en el `PATH`. Sin `SIPIBRAIN_SECTOR_MODEL` no se envía nada y los registros quedan pendientes.
 
-Para elegir modelo: `python scripts/evaluate_sectors.py <modelo>`.
+Para medir un modelo: `python scripts/evaluate_sectors.py <modelo>`.
 
 ## Crear más usuarios
 

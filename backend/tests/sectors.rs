@@ -1,6 +1,5 @@
 mod common;
 
-use axum::{Json, Router, routing::post};
 use common::TestClient;
 use serde_json::{Value, json};
 use sipibrain::{
@@ -8,37 +7,47 @@ use sipibrain::{
     sectors::{Classifier, Skips, Step, classify_next},
     services,
 };
-use std::sync::{Arc, Mutex};
+use std::{path::PathBuf, sync::Arc};
 
-/// Stand-in for Ollama: answers every request with the current `reply`.
+/// Stand-in for the Claude CLI: a script that records its arguments and prints `reply.json`.
 #[derive(Clone)]
 struct Model {
-    reply: Arc<Mutex<String>>,
+    dir: PathBuf,
     classifier: Arc<Classifier>,
 }
 
 impl Model {
     async fn start() -> Self {
-        let reply = Arc::new(Mutex::new(String::new()));
-        let shared = reply.clone();
-        let app = Router::new().route(
-            "/api/generate",
-            post(move || {
-                let shared = shared.clone();
-                async move { Json(json!({"response": shared.lock().unwrap().clone()})) }
-            }),
+        let dir = std::env::temp_dir().join(format!("fake-claude-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(windows)]
+        let (name, script) = (
+            "claude.cmd",
+            "@echo off\r\necho %* > \"%~dp0args.txt\"\r\ntype \"%~dp0reply.json\"\r\n",
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self {
-            reply,
-            classifier: Arc::new(Classifier::new(&url, "test-model").unwrap()),
+        #[cfg(not(windows))]
+        let (name, script) = (
+            "claude",
+            "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > /dev/null\ncat \"$d/reply.json\"\n",
+        );
+        let program = dir.join(name);
+        std::fs::write(&program, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        let classifier = Arc::new(Classifier::new(program.to_str().unwrap(), "test-model"));
+        Self { dir, classifier }
+    }
+
+    fn prints(&self, result: &str, is_error: bool) {
+        let reply = json!({"is_error": is_error, "result": result}).to_string();
+        std::fs::write(self.dir.join("reply.json"), reply).unwrap();
     }
 
     fn answers(&self, sector: &str) {
-        *self.reply.lock().unwrap() = json!({"sector": sector}).to_string();
+        self.prints(&json!({"sector": sector}).to_string(), false);
     }
 
     async fn classify(&self, c: &TestClient, skips: &mut Skips) -> Step {
@@ -204,11 +213,14 @@ async fn a_failing_model_writes_nothing_and_does_not_block_the_queue() {
     let mut skips = Skips::default();
     company_record(&mut c, "company-a", "First").await;
 
-    let offline = Classifier::new("http://127.0.0.1:9", "test-model").unwrap();
+    let missing = Classifier::new("no-such-claude-program", "test-model");
+    assert_eq!(classify_next(&c.pool, &missing, &mut skips).await.unwrap(), Step::Unreachable);
+    // Signed out or over the usage limit: the CLI answers, but with an error.
+    model.prints("Not logged in", true);
     for _ in 0..4 {
-        assert_eq!(classify_next(&c.pool, &offline, &mut skips).await.unwrap(), Step::Unreachable);
+        assert_eq!(model.classify(&c, &mut skips).await, Step::Unreachable);
     }
-    *model.reply.lock().unwrap() = "not json".into();
+    model.prints("not json", false);
     for _ in 0..3 {
         assert_eq!(model.classify(&c, &mut skips).await, Step::InvalidReply);
     }
@@ -235,13 +247,17 @@ async fn a_withdrawn_record_is_not_classified() {
     assert_eq!(model.classify(&c, &mut Skips::default()).await, Step::Idle);
 }
 
-#[test]
-fn only_a_local_model_is_accepted() {
-    for url in ["http://example.com:11434", "http://192.168.1.20:11434", "https://127.0.0.1:11434"] {
-        assert!(Classifier::new(url, "m").is_err(), "{url}");
-    }
-    for url in ["http://127.0.0.1:11434", "http://localhost:11434", "http://[::1]:11434"] {
-        assert!(Classifier::new(url, "m").is_ok(), "{url}");
+#[tokio::test]
+async fn the_cli_runs_without_tools_and_may_fence_its_answer() {
+    let mut c = companies().await;
+    let model = Model::start().await;
+    let record = company_record(&mut c, "company-a", "Medical orders").await;
+    model.prints("```json\n{\"sector\": \"Salud\"}\n```", false);
+    assert_eq!(model.classify(&c, &mut Skips::default()).await, Step::Classified);
+    assert_eq!(current(&c, &record).await.0.as_deref(), Some("Salud"));
+    let args = std::fs::read_to_string(model.dir.join("args.txt")).unwrap();
+    for flag in ["--tools", "--strict-mcp-config", "--setting-sources", "--no-session-persistence", "test-model"] {
+        assert!(args.contains(flag), "{flag} missing in {args}");
     }
 }
 

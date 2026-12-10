@@ -1,95 +1,111 @@
-//! Spec 011: classifies company records by business sector with a model running on this machine.
+//! Spec 011: classifies company records by business sector through the Claude CLI.
+//! Record text leaves this server: it is sent to Anthropic.
 
 use crate::{
     access, db,
     models::{ApiError, CompanyAction, ErrorCode, SubjectKind},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use sqlx::{PgConnection, PgPool};
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, process::Stdio, time::Duration};
+use tokio::{io::AsyncWriteExt, process::Command};
 
-const DEFAULT_URL: &str = "http://127.0.0.1:11434";
 const UNCLASSIFIED: &str = "Sin clasificar";
 const MAX_TEXT_CHARS: usize = 8000;
 const MAX_INVALID_REPLIES: u8 = 3;
 
 pub struct Classifier {
-    url: String,
+    program: String,
     model: String,
-    client: reqwest::Client,
 }
 
 impl Classifier {
-    /// Record text is sent to `url`, so only this machine is accepted, with no proxy or redirect.
-    pub fn new(url: &str, model: &str) -> Result<Self, String> {
-        let parsed = reqwest::Url::parse(url).map_err(|_| "The model URL is not valid.".to_owned())?;
-        if parsed.scheme() != "http"
-            || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
-        {
-            return Err("The classification model must run on this machine (http loopback).".into());
-        }
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(60))
-            .build()
-            .map_err(|_| "Cannot create the model client.".to_owned())?;
-        Ok(Self {
-            url: url.trim_end_matches('/').to_owned(),
+    pub fn new(program: &str, model: &str) -> Self {
+        Self {
+            program: program.to_owned(),
             model: model.to_owned(),
-            client,
-        })
+        }
     }
 
     /// `None` when `SIPIBRAIN_SECTOR_MODEL` is not set: classification stays off.
-    pub fn from_env() -> Result<Option<Self>, String> {
-        let Ok(model) = std::env::var("SIPIBRAIN_SECTOR_MODEL") else {
-            return Ok(None);
-        };
+    pub fn from_env() -> Option<Self> {
+        let model = std::env::var("SIPIBRAIN_SECTOR_MODEL").ok()?;
         if model.trim().is_empty() {
-            return Ok(None);
+            return None;
         }
-        let url = std::env::var("SIPIBRAIN_OLLAMA_URL").unwrap_or_else(|_| DEFAULT_URL.into());
-        Self::new(&url, model.trim()).map(Some)
+        let program = std::env::var("SIPIBRAIN_CLAUDE_BIN").unwrap_or_else(|_| "claude".into());
+        Some(Self::new(&program, model.trim()))
     }
 
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        // The CLI needs none of this server's settings, above all not the database URL.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("SIPIBRAIN_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .current_dir(std::env::temp_dir())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        command
+    }
+
+    /// Whether the CLI can be started; it does not prove that it is signed in.
     async fn reachable(&self) -> bool {
-        self.client
-            .get(format!("{}/api/tags", self.url))
-            .timeout(Duration::from_secs(1))
-            .send()
-            .await
-            .is_ok_and(|reply| reply.status().is_success())
+        let version = self.command().arg("--version").stdin(Stdio::null()).output();
+        matches!(
+            tokio::time::timeout(Duration::from_secs(5), version).await,
+            Ok(Ok(output)) if output.status.success()
+        )
     }
 
     /// The sector name the model chose for this prompt.
     async fn ask(&self, prompt: &str) -> Result<String, Step> {
         #[derive(Deserialize)]
-        struct Generated {
-            response: String,
+        struct Reply {
+            is_error: bool,
+            result: String,
         }
         #[derive(Deserialize)]
         struct Answer {
             sector: String,
         }
-        let reply = self
-            .client
-            .post(format!("{}/api/generate", self.url))
-            .json(&json!({
-                "model": self.model,
-                "prompt": prompt,
-                "stream": false,
-                "options": {"temperature": 0},
-                "format": {"type": "object", "properties": {"sector": {"type": "string"}}, "required": ["sector"]},
-            }))
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
+        // Record text is untrusted: no tools, no MCP servers, no settings, nothing kept on disk.
+        let mut child = self
+            .command()
+            .args(["-p", "--output-format", "json", "--model", &self.model])
+            .args(["--tools", "", "--strict-mcp-config", "--setting-sources", ""])
+            .arg("--no-session-persistence")
+            .args(["--system-prompt", "Eres un clasificador. Responde solo JSON."])
+            .stdin(Stdio::piped())
+            .spawn()
             .map_err(|_| Step::Unreachable)?;
-        let generated: Generated = reply.json().await.map_err(|_| Step::InvalidReply)?;
-        let answer: Answer =
-            serde_json::from_str(&generated.response).map_err(|_| Step::InvalidReply)?;
+        let mut stdin = child.stdin.take().ok_or(Step::Unreachable)?;
+        let run = async {
+            // A CLI that exits without reading is judged by its output, not by this write.
+            let _ = stdin.write_all(prompt.as_bytes()).await;
+            drop(stdin);
+            child.wait_with_output().await
+        };
+        let output = tokio::time::timeout(Duration::from_secs(60), run)
+            .await
+            .map_err(|_| Step::Unreachable)?
+            .map_err(|_| Step::Unreachable)?;
+        let reply: Reply =
+            serde_json::from_slice(&output.stdout).map_err(|_| Step::Unreachable)?;
+        if !output.status.success() || reply.is_error {
+            return Err(Step::Unreachable);
+        }
+        // The answer may come inside a Markdown fence.
+        let text = reply.result;
+        let json = match (text.find('{'), text.rfind('}')) {
+            (Some(start), Some(end)) if start < end => &text[start..=end],
+            _ => return Err(Step::InvalidReply),
+        };
+        let answer: Answer = serde_json::from_str(json).map_err(|_| Step::InvalidReply)?;
         Ok(answer.sector.trim().to_owned())
     }
 }
@@ -198,7 +214,7 @@ pub async fn run(pool: PgPool, classifier: Classifier) {
             }
             Ok(Step::Idle) => reported = false,
             Ok(Step::Unreachable) if !reported => {
-                eprintln!("Sector classification: the local model is not answering.");
+                eprintln!("Sector classification: the Claude CLI is not answering.");
                 reported = true;
             }
             Ok(Step::Unreachable) => {}
@@ -358,9 +374,9 @@ pub struct Overview {
 /// Company records the user can read, grouped by their current sector.
 pub async fn overview(pool: &PgPool, user_id: &str) -> Result<Overview, ApiError> {
     let classifier = match Classifier::from_env() {
-        Ok(Some(model)) if model.reachable().await => "ready",
-        Ok(None) => "disabled",
-        _ => "unavailable",
+        Some(model) if model.reachable().await => "ready",
+        Some(_) => "unavailable",
+        None => "disabled",
     };
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

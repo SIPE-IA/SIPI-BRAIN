@@ -284,7 +284,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .local_addr()
                 .map_err(|_| "Cannot resolve listener address.")?;
             let origin = config::origin(bound)?;
-            if let Some(classifier) = sipibrain::sectors::Classifier::from_env()? {
+            if let Some(classifier) = sipibrain::sectors::Classifier::from_env() {
                 tokio::spawn(sipibrain::sectors::run(pool.clone(), classifier));
             }
             let catalog = if let Some(path) = std::env::var_os("SIPIBRAIN_LOCAL_MTLS_CONFIG") {

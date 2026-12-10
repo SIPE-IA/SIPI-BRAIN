@@ -33,6 +33,6 @@ Solo se añaden filas (FR-015). La vigente es la más reciente de cada registro.
 
 - **Pendiente de clasificar**: registro con empresa (`records.company_id` no nulo), no retirado, sin asignación para su revisión actual y sin ninguna asignación `manual`.
 - **Manual manda** (FR-009): tras una asignación `manual`, la tarea no vuelve a clasificar ese registro.
-- **Fallo del modelo**: no se escribe nada; el registro sigue pendiente. Tras 3 respuestas inválidas de la misma revisión se salta hasta reiniciar el servidor, para no bloquear a los demás. Si Ollama no responde, no cuenta como intento.
+- **Fallo del modelo**: no se escribe nada; el registro sigue pendiente. Tras 3 respuestas inválidas de la misma revisión se salta hasta reiniciar el servidor, para no bloquear a los demás. Si el CLI no responde (apagado, sin sesión o sin cupo), no cuenta como intento.
 - **Fusionar**: las asignaciones vigentes del sector origen reciben una fila nueva con el destino y el mismo `source`; el origen queda con `merged_into`. Si el modelo propone el nombre de un sector fusionado, se usa el destino.
 - **Retirado**: no se cuenta ni se muestra.

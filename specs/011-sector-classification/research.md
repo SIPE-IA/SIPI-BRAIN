@@ -1,5 +1,12 @@
 # Research
 
+## Cambio del 2026-12-10: CLI de Claude en lugar de modelo local
+
+- **Decisión**: clasificar con `claude -p` y el modelo Haiku. Sustituye las decisiones sobre Ollama y `reqwest` descritas abajo, que quedan como historial.
+- **Motivo**: el modelo local probado acertó 29/50 y uno mayor consume varios GB; Haiku acertó 50/50 (3,9 s por registro) sin consumo local. El usuario lo aprobó.
+- **Coste**: unos 0,0003 USD por registro según el propio CLI.
+- **Consecuencia**: el texto de los registros sale del servidor hacia Anthropic. El servidor necesita el CLI instalado y con sesión iniciada.
+
 ## Dónde corre el modelo
 
 - **Decisión**: Ollama en el mismo equipo, por HTTP a loopback. Brain rechaza cualquier otra dirección.

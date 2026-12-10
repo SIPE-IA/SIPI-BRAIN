@@ -29,7 +29,7 @@ Todas las rutas exigen sesión; las de escritura, además, la protección CSRF a
 }
 ```
 
-- `classifier`: `ready`, `disabled` (sin modelo configurado) o `unavailable` (Ollama no responde).
+- `classifier`: `ready`, `disabled` (sin modelo configurado) o `unavailable` (el CLI de Claude no arranca).
 - «Sin clasificar» llega como grupo con `"sector": null`.
 - `count` y `pending` solo cuentan registros que el usuario puede leer (FR-008).
 
@@ -45,5 +45,5 @@ Todas las rutas exigen sesión; las de escritura, además, la protección CSRF a
 
 | Variable | Uso |
 |---|---|
-| `SIPIBRAIN_SECTOR_MODEL` | Modelo de Ollama; sin ella no se clasifica |
-| `SIPIBRAIN_OLLAMA_URL` | Por defecto `http://127.0.0.1:11434`; solo loopback |
+| `SIPIBRAIN_SECTOR_MODEL` | Modelo de Claude, por ejemplo `haiku`; sin ella no se clasifica |
+| `SIPIBRAIN_CLAUDE_BIN` | Ruta del CLI; por defecto `claude` |

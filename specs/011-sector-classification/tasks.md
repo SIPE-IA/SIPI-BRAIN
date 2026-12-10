@@ -4,7 +4,9 @@
 
 **Alcance**: historias 1 a 3. La historia 4 está aplazada y no tiene tareas.
 
-**Pruebas**: primero la prueba que falla, después la implementación. Datos ficticios. Las pruebas de Rust usan un Ollama simulado (servidor HTTP local en el propio test).
+**Pruebas**: primero la prueba que falla, después la implementación. Datos ficticios. Las pruebas de Rust usan un CLI de Claude simulado.
+
+**Cambio 2026-12-10**: el modelo local (Ollama) se sustituyó por el CLI de Claude; T002, T007, T010, T020 y T022 describen la primera versión.
 
 ## Phase 1: Setup
 
@@ -57,7 +59,7 @@
 ## Phase 6: Polish
 
 - [X] T020 [P] Crear `specs/011-sector-classification/evaluation/records.json` con 50 textos ficticios etiquetados y `scripts/evaluate_sectors.py` que los envíe a Ollama con el mismo prompt e informe aciertos, nombres duplicados y tiempo por registro (SC-002 ≥ 80 %, SC-006)
-- [ ] T021 Ejecutar la evaluación con al menos un modelo local, elegir el modelo y anotar resultado y memoria usada en `specs/011-sector-classification/research.md`
+- [X] T021 Ejecutar la evaluación, elegir el modelo y anotar el resultado en `specs/011-sector-classification/research.md`
 - [X] T022 [P] Documentar `SIPIBRAIN_SECTOR_MODEL`, `SIPIBRAIN_OLLAMA_URL` y la instalación de Ollama en `deploy/README.md`
 - [X] T023 Ejecutar `cargo test --locked --manifest-path backend/Cargo.toml`, `npm --prefix frontend run typecheck` y `npm --prefix frontend test`
 - [ ] T024 Ejecutar los escenarios de `specs/011-sector-classification/quickstart.md`, crear `specs/011-sector-classification/evidence.md` con lo comprobado y lo pendiente, y actualizar la fila de la 011 en `specs/README.md`

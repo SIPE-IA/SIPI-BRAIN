@@ -14,7 +14,7 @@ Situación de partida: [audit.md](audit.md).
 
 ### Session 2026-12-10
 
-- Q: ¿Qué inteligencia artificial debe leer cada registro para decidir su sector? → A: Un modelo de IA instalado en el propio servidor.
+- Q: ¿Qué inteligencia artificial debe leer cada registro para decidir su sector? → A: Primero se eligió un modelo en el propio servidor; el 2026-12-10, tras medirlo, el usuario lo cambió por Claude (CLI, modelo Haiku), sabiendo que el texto de los registros se envía a Anthropic.
 - Q: ¿La primera versión incluye redactar procesos reutilizables? → A: No. Solo clasificar, ver los grupos por sector y corregirlos.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -111,7 +111,7 @@ Cuando varios registros de un sector describen el mismo tipo de proceso, el sist
 - **FR-011**: La web DEBE mostrar los registros agrupados por sector en una sección propia, «Sectors».
 - **FR-012** *(aplazado)*: Un proceso reutilizable NO DEBE contener datos que identifiquen la empresa, el cliente o el proyecto de origen.
 - **FR-013** *(aplazado)*: Un proceso reutilizable DEBE ser aprobado por una persona antes de ser visible fuera de su origen.
-- **FR-014**: La clasificación y la creación de sectores DEBEN hacerlas un modelo de IA instalado en el propio servidor, sin enviar el conocimiento a servicios externos.
+- **FR-014**: La clasificación y la creación de sectores las hace Claude mediante su CLI instalado en el servidor. El título y el texto de cada registro de empresa se envían a Anthropic; sin `SIPIBRAIN_SECTOR_MODEL` no se envía nada. El modelo se invoca sin herramientas ni servidores MCP y sin guardar la sesión.
 - **FR-015**: Cada clasificación y corrección DEBE quedar en el historial.
 
 ### Key Entities
