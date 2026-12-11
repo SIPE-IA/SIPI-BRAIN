@@ -571,9 +571,19 @@ export interface SectorRecord {
   source: 'auto' | 'manual'
 }
 
+export interface SectorLink {
+  wiki_id: string
+  a: string
+  b: string
+  score: number
+}
+
 export interface SectorOverview {
   classifier: 'ready' | 'disabled' | 'unavailable'
   sectors: Sector[]
   groups: { sector: Sector | null; count: number; records: SectorRecord[] }[]
   pending: number
+  links_status: 'ready' | 'preparing' | 'disabled'
+  links_pending: number
+  links: SectorLink[]
 }

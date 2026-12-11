@@ -35,6 +35,20 @@ const openedSector = computed(() => overview.value?.groups.find(group =>
   group.records.some(record => record.wiki_id === opened.value?.wiki_id && record.record_id === opened.value?.record_id),
 )?.sector?.id ?? '')
 
+// Records linked to the open one, closest first.
+const related = computed(() => {
+  const current = opened.value
+  if (!current || !overview.value) return []
+  const records = overview.value.groups.flatMap(group => group.records)
+  return overview.value.links
+    .filter(link => link.wiki_id === current.wiki_id && (link.a === current.record_id || link.b === current.record_id))
+    .sort((x, y) => y.score - x.score)
+    .flatMap(link => {
+      const other = link.a === current.record_id ? link.b : link.a
+      return records.filter(r => r.wiki_id === link.wiki_id && r.record_id === other)
+    })
+})
+
 async function openRecord(record: SectorRecord) {
   opened.value = record
   body.value = ''
@@ -111,7 +125,9 @@ onMounted(load)
           <button type="button" :aria-pressed="view === 'network'" @click="view = 'network'">Network</button>
           <button type="button" :aria-pressed="view === 'list'" @click="view = 'list'">List</button>
         </div>
-        <SectorNetwork v-show="view === 'network'" class="graph" :groups="overview.groups" @open="openRecord" />
+        <p v-if="overview.links_status === 'preparing'" role="status" class="notice">{{ overview.links_pending }} records are still being compared. Similarity lines appear when it finishes.</p>
+        <p v-if="overview.links_status === 'disabled'" role="status" class="notice">Similarity lines are not available right now.</p>
+        <SectorNetwork v-show="view === 'network'" class="graph" :groups="overview.groups" :links="overview.links" @open="openRecord" />
       </template>
 
       <div v-for="group in overview.groups" v-show="view === 'list'" :key="group.sector?.id ?? 'none'" class="group" :class="{ unclassified: !group.sector }">
@@ -143,6 +159,12 @@ onMounted(load)
           <small>Company: {{ opened.company_id }}</small>
           <p v-if="bodyError" role="alert" class="error">{{ bodyError }}</p>
           <pre v-else>{{ body || 'Loading…' }}</pre>
+          <div v-if="related.length" class="related">
+            <h4>Similar records</h4>
+            <ul>
+              <li v-for="record in related" :key="record.record_id"><button type="button" @click="openRecord(record)">{{ record.title }}</button></li>
+            </ul>
+          </div>
           <label>Sector
             <select name="detail-sector" :value="openedSector" :disabled="busy" @change="correct(opened, $event)">
               <option value="">Unclassified</option>
@@ -215,6 +237,9 @@ dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); 
 dialog::backdrop { background: #14213d73; }
 .window { padding: 20px 24px; }
 .window h3 { padding: 0; }
+.related { margin-bottom: 16px; }
+.related li { display: block; padding: 4px 0; border: 0; }
+.related button { width: 100%; text-align: left; }
 .heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .heading p { margin: 0 0 16px; color: var(--muted); }
 .group { margin-top: 24px; border: 1px solid var(--divider); border-top: 4px solid var(--layer-company); border-radius: var(--control-radius); }

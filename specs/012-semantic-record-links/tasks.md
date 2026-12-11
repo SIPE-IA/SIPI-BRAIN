@@ -29,10 +29,10 @@
 
 - [X] T010 [US1] Escribir `backend/tests/sector_links.rs`: par parecido unido; «misma `wiki_id` y `company_id`»; texto idéntico en dos empresas sin línea; usuario sin permiso sobre un extremo sin línea; registros retirados, en conflicto o en revisión no vigente excluidos; «máximo 3 relaciones por registro»; `score` «igual o mayor que el umbral»; al revocar un permiso, la siguiente consulta ya no devuelve esas líneas; consultar las relaciones no escribe enlaces, dependencias ni registros
 - [X] T011 [US1] En `backend/src/sectors.rs`, añadir `links` (`wiki_id`, `a`, `b`, `score`) a `overview`, en la misma transacción de lectura y solo entre los registros visibles: `score` = 1 − distancia coseno mínima entre fragmentos, cada par una vez, asignando de la más cercana a la más lejana hasta 3 por registro
-- [ ] T012 [US1] Escribir en `frontend/src/tests/sectors.spec.ts`: secciones por sector y, dentro, por empresa con su nombre; una línea de parecido por cada elemento de `links`; la ventana lista los relacionados y permite abrirlos
-- [ ] T013 [P] [US1] Añadir `links`, `links_status` y `links_pending` a `SectorOverview` en `frontend/src/types.ts`
-- [ ] T014 [US1] Reorganizar `frontend/src/components/SectorNetwork.vue`: un bloque por sector, dentro una sección rotulada por empresa, líneas de parecido con estilo distinto a las de pertenencia (también entre sectores de una misma empresa) y leyenda
-- [ ] T015 [US1] Listar los relacionados en la ventana de detalle de `frontend/src/views/SectorsView.vue`
+- [X] T012 [US1] Escribir en `frontend/src/tests/sectors.spec.ts`: secciones por sector y, dentro, por empresa con su nombre; una línea de parecido por cada elemento de `links`; la ventana lista los relacionados y permite abrirlos
+- [X] T013 [P] [US1] Añadir `links`, `links_status` y `links_pending` a `SectorOverview` en `frontend/src/types.ts`
+- [X] T014 [US1] Reorganizar `frontend/src/components/SectorNetwork.vue`: un bloque por sector, dentro una sección rotulada por empresa, líneas de parecido con estilo distinto a las de pertenencia (también entre sectores de una misma empresa) y leyenda
+- [X] T015 [US1] Listar los relacionados en la ventana de detalle de `frontend/src/views/SectorsView.vue`
 
 ## Phase 4: User Story 2 - Las relaciones se mantienen solas (P2)
 
@@ -51,7 +51,7 @@
 
 - [X] T018 [US3] Añadir a `backend/tests/sector_links.rs`: `links_status` es `ready`, `preparing` o `disabled`; con `preparing` o `disabled`, `links` va vacío; `links_pending` cuenta solo registros que el usuario puede leer; un registro sin preparar que el usuario no puede leer produce `disabled` con 0 pendientes, nunca `preparing`
 - [X] T019 [US3] Implementar `links_status` y `links_pending` en `backend/src/sectors.rs` a partir de `evaluate_activation` (`preparing` solo si el motivo es `coverage_incomplete` y hay pendientes visibles para el usuario; en cualquier otro caso, `disabled`)
-- [ ] T020 [US3] Mostrar en `frontend/src/views/SectorsView.vue` el aviso de relaciones no disponibles o el número en preparación, conservando red y lista, con su prueba en `frontend/src/tests/sectors.spec.ts`
+- [X] T020 [US3] Mostrar en `frontend/src/views/SectorsView.vue` el aviso de relaciones no disponibles o el número en preparación, conservando red y lista, con su prueba en `frontend/src/tests/sectors.spec.ts`
 
 ## Phase 6: Medición, activación y cierre
 

@@ -10,6 +10,9 @@ function overview(classifier = 'ready') {
   return {
     classifier,
     pending: 2,
+    links_status: 'ready',
+    links_pending: 0,
+    links: [{ wiki_id: 'insight', a: 'r-1', b: 'r-2', score: 0.93 }],
     sectors: [logistics, salud],
     groups: [
       { sector: logistics, count: 1, records: [{ wiki_id: 'insight', record_id: 'r-1', title: 'Truck routes', company_id: 'acme', source: 'auto' }] },
@@ -63,7 +66,7 @@ test('shows records grouped by sector and saves a correction once even if the re
 
 test('tells an empty list, a load failure and a disabled classifier apart', async () => {
   const empty = await open('programmer', url => url === '/api/sectors'
-    ? jsonResponse({ classifier: 'disabled', pending: 0, sectors: [], groups: [] }) : undefined)
+    ? jsonResponse({ classifier: 'disabled', pending: 0, sectors: [], groups: [], links_status: 'disabled', links_pending: 0, links: [] }) : undefined)
   expect(empty.text()).toContain('No classified records yet.')
   expect(empty.text()).toContain('Automatic classification is turned off.')
   empty.unmount()
@@ -130,6 +133,43 @@ test('draws one node per record and opens its detail in a window', async () => {
     expect(app.get('dialog[open]').text()).toContain('Trucks leave at dawn.')
     await app.get('dialog .close-detail').trigger('click')
     expect(app.find('dialog').exists()).toBe(false)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('splits each sector by company, draws similarity lines and lists related records', async () => {
+  const app = await open('programmer', url => {
+    if (url === '/api/sectors') return jsonResponse(overview())
+    if (url.startsWith('/api/wikis/insight/records/')) return jsonResponse({ revision: { body_markdown: 'Synthetic body' } })
+  })
+  try {
+    const sections = app.findAll('.network .company-section')
+    expect(sections.map(s => s.text())).toEqual(['acme', 'acme'])
+    expect(app.findAll('.network .similar-link')).toHaveLength(1)
+    expect(app.text()).toContain('Similar content')
+
+    await app.get('.record-node[aria-label^="Truck routes"]').trigger('click')
+    await flushPromises()
+    await app.get('dialog .related button').trigger('click')
+    await flushPromises()
+    expect(app.get('dialog h3').text()).toBe('Branch names')
+    expect(app.get('dialog .related').text()).toContain('Truck routes')
+  } finally {
+    app.unmount()
+  }
+})
+
+test.each([
+  ['preparing', 3, '3 records are still being compared'],
+  ['disabled', 0, 'Similarity lines are not available right now'],
+])('explains why there are no similarity lines when %s', async (status, waiting, notice) => {
+  const app = await open('programmer', url => url === '/api/sectors'
+    ? jsonResponse({ ...overview(), links_status: status, links_pending: waiting, links: [] }) : undefined)
+  try {
+    expect(app.text()).toContain(notice)
+    expect(app.findAll('.network .record-node')).toHaveLength(2)
+    expect(app.find('select[name="sector-r-1"]').exists()).toBe(true)
   } finally {
     app.unmount()
   }
