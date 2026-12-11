@@ -109,7 +109,7 @@ fn contribution() -> Value {
     json!({
         "idempotency_key": "a".repeat(64),
         "author": "cli-1",
-        "person": "one",
+        "person_email": "one@example.test",
         "company_id": "company-a",
         "client_id": "client-a",
         "project_id": "project-a",
@@ -159,6 +159,10 @@ async fn with_company() -> TestClient {
     services::set_receiving_compartment(&c.pool, "insight", "company-a")
         .await
         .unwrap();
+    sqlx::query("INSERT INTO person_email_assignments(email,user_id,assigned_by,assigned_at) VALUES('one@example.test','one','admin','2026-12-11T00:00:00Z'),('two@example.test','two','admin','2026-12-11T00:00:00Z')")
+        .execute(&c.pool)
+        .await
+        .unwrap();
     c
 }
 
@@ -199,8 +203,8 @@ async fn a_contribution_is_stored_once_as_unreviewed_company_knowledge() {
 async fn a_rejected_contribution_stores_nothing_and_never_echoes_the_text() {
     let c = with_company().await;
     for (field, value, expected) in [
-        ("person", "two", 403),
-        ("person", "nobody", 403),
+        ("person_email", "two@example.test", 403),
+        ("person_email", "nobody@example.test", 403),
         ("company_id", "company-z", 404),
         ("client_id", "client-b", 404),
         ("kind", "prompt", 422),

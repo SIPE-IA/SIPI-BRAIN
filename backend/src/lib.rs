@@ -4,6 +4,7 @@ pub mod access;
 pub mod agent_connection;
 pub mod api;
 pub mod auth;
+pub mod cli_people;
 pub mod config;
 pub mod db;
 pub mod hybrid_context;

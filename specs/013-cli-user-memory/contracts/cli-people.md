@@ -9,7 +9,7 @@ Requiere sesión.
   "people": [{
     "user_id": "…", "username": "vanessa",
     "emails": ["vanessa@example.test"],
-    "tools": [{ "agent_id": "claude-code", "name": "Claude Code", "status": "available", "last_seen_at": "…" }],
+    "tools": [{ "agent_id": "claude-code", "name": "Claude Code", "status": "active", "last_seen_at": "…" }],
     "companies": [{
       "wiki_id": "insight", "company_id": "fresenius",
       "records": [{ "record_id": "…", "title": "…", "tool": "claude-code", "received_at": "…" }]
@@ -22,7 +22,7 @@ Requiere sesión.
 
 - `companies` y sus registros: solo empresas que quien consulta puede leer; sin permiso no hay nombre, registro ni conteo. Se excluyen los retirados.
 - `emails`, `unassigned` y `users`: solo para administradores; para los demás, listas vacías.
-- `status`: estado de la herramienta (`available`, `unavailable`, `revoked`, `absent`).
+- `status`: estado de la herramienta (`active`, `unavailable`, `revoked`, `absent`).
 - Aparecen las personas con un correo asociado o con aportes, aunque estén desactivadas.
 
 ## Web: `PUT /api/cli-emails`
@@ -33,7 +33,7 @@ Solo administradores, con la misma protección de origen que las demás escritur
 { "email": "vanessa@example.test", "user_id": "…" }
 ```
 
-`user_id: null` quita la asociación. Respuestas: `204`, `403`, `422`.
+`user_id: null` quita la asociación. Respuestas: `204`, `400`, `403`.
 
 ## Nexus → Brain: `POST /api/nexus-exchange/v1/contributions`
 

@@ -3691,16 +3691,22 @@ pub async fn save_contribution(
     text(&input.title)?;
     text(&input.text)?;
     text(&input.author)?;
+    let email = crate::cli_people::normalize_email(&input.person_email).ok_or_else(invalid)?;
+    // Kept even when the contribution is refused, so an administrator can see who is waiting.
+    let (seen_email, tool) = (email.clone(), input.author.clone());
     db::write(pool, move |conn| {
+        let (email, tool) = (seen_email.clone(), tool.clone());
+        Box::pin(async move { crate::cli_people::record_usage(conn, &email, &tool).await })
+    })
+    .await?;
+    db::write(pool, move |conn| {
+        let email = email.clone();
         let input = input.clone();
         let kind = kind.clone();
         Box::pin(async move {
-            let user: String =
-                sqlx::query_scalar("SELECT id FROM users WHERE username=$1 AND active=true")
-                    .bind(&input.person)
-                    .fetch_optional(&mut *conn)
-                    .await?
-                    .ok_or(ApiError(ErrorCode::Forbidden))?;
+            let user = crate::cli_people::user_for_email(conn, &email)
+                .await?
+                .ok_or(ApiError(ErrorCode::Forbidden))?;
             let wiki: String = sqlx::query_scalar(
                 "SELECT wiki_id FROM company_compartments WHERE company_id=$1 AND receives_contributions",
             )

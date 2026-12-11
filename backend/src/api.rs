@@ -154,6 +154,8 @@ pub async fn application_with_nexus_exchange(
         .route("/wikis", get(wikis))
         .route("/memory-map", get(memory_map))
         .route("/sectors", get(sector_overview))
+        .route("/cli-people", get(cli_people))
+        .route("/cli-emails", axum::routing::put(assign_cli_email))
         .route("/wikis/{wiki_id}/records/{record_id}/sector", axum::routing::put(set_record_sector))
         .route("/admin/sectors", post(create_sector))
         .route(
@@ -311,6 +313,34 @@ struct SectorNameInput {
 #[derive(serde::Deserialize)]
 struct SectorMergeInput {
     into: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CliEmailInput {
+    email: String,
+    user_id: Option<String>,
+}
+
+async fn cli_people(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<crate::cli_people::CliPeople>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let is_admin = auth::require_admin(&user).is_ok();
+    Ok(Json(crate::cli_people::overview(&state.pool, &user.id, is_admin).await?))
+}
+
+async fn assign_cli_email(
+    State(state): State<AppState>,
+    session: Session,
+    payload: Result<Json<CliEmailInput>, JsonRejection>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    auth::require_admin(&user)?;
+    let CliEmailInput { email, user_id } = input(payload)?;
+    crate::cli_people::assign_email(&state.pool, &user.id, &email, user_id).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 async fn sector_overview(
