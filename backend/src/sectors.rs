@@ -2,6 +2,8 @@
 //! Record text leaves this server: it is sent to Anthropic.
 
 use crate::{
+    semantic_index::ONNX_PROFILE_ID,
+    semantic_search::{ActivationCheck, SemanticRuntime, evaluate_activation},
     access, db,
     models::{ApiError, CompanyAction, ErrorCode, SubjectKind},
 };
@@ -475,10 +477,72 @@ pub struct Overview {
     pub sectors: Vec<Sector>,
     pub groups: Vec<Group>,
     pub pending: usize,
+    /// `ready`, `preparing` or `disabled`.
+    pub links_status: &'static str,
+    pub links_pending: i64,
+    pub links: Vec<Link>,
+}
+
+/// Two records of one company whose text means similar things. Computed on read, never stored.
+#[derive(Serialize)]
+pub struct Link {
+    pub wiki_id: String,
+    pub a: String,
+    pub b: String,
+    pub score: f64,
+}
+
+const MAX_LINKS_PER_RECORD: u8 = 3;
+
+/// Minimum similarity for a link. Each encoder scores on its own scale.
+fn link_threshold(profile_id: &str) -> f64 {
+    if profile_id == ONNX_PROFILE_ID { 0.90 } else { 0.60 }
+}
+
+/// `visible` must already be filtered by the reader's permissions.
+async fn links_among(
+    conn: &mut PgConnection,
+    profile_id: &str,
+    visible: &[String],
+) -> Result<Vec<Link>, ApiError> {
+    let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
+        "SELECT x.wiki_id, x.id, y.id, 1 - MIN(e.embedding <=> f.embedding) AS score
+         FROM records x
+         JOIN records y ON y.wiki_id = x.wiki_id AND y.company_id = x.company_id
+                       AND x.id COLLATE \"C\" < y.id COLLATE \"C\"
+         JOIN semantic_embeddings e ON e.record_id = x.id AND e.revision_id = x.head_revision_id AND e.profile_id = $1
+         JOIN semantic_embeddings f ON f.record_id = y.id AND f.revision_id = y.head_revision_id AND f.profile_id = $1
+         WHERE x.id = ANY($2) AND y.id = ANY($2) AND x.state = 'active' AND y.state = 'active'
+         GROUP BY x.wiki_id, x.id, y.id
+         HAVING 1 - MIN(e.embedding <=> f.embedding) >= $3
+         ORDER BY score DESC, x.id, y.id",
+    )
+    .bind(profile_id)
+    .bind(visible)
+    .bind(link_threshold(profile_id))
+    .fetch_all(conn)
+    .await?;
+    // Closest pairs first, so each record keeps its best neighbours.
+    let mut used: HashMap<String, u8> = HashMap::new();
+    let mut links = Vec::new();
+    for (wiki_id, a, b, score) in rows {
+        if [&a, &b].iter().any(|id| used.get(*id).is_some_and(|n| *n >= MAX_LINKS_PER_RECORD)) {
+            continue;
+        }
+        *used.entry(a.clone()).or_default() += 1;
+        *used.entry(b.clone()).or_default() += 1;
+        links.push(Link { wiki_id, a, b, score });
+    }
+    Ok(links)
 }
 
 /// Company records the user can read, grouped by their current sector.
-pub async fn overview(pool: &PgPool, user_id: &str) -> Result<Overview, ApiError> {
+pub async fn overview(
+    pool: &PgPool,
+    user_id: &str,
+    semantic: &SemanticRuntime,
+) -> Result<Overview, ApiError> {
+    let activation = evaluate_activation(pool, semantic).await?;
     let classifier = match Classifier::from_env() {
         Some(model) if model.reachable().await => "ready",
         Some(_) => "unavailable",
@@ -529,6 +593,28 @@ pub async fn overview(pool: &PgPool, user_id: &str) -> Result<Overview, ApiError
     .into_iter()
     .map(|(id, name, is_new)| Sector { id, name, is_new })
     .collect();
+
+    // Only records that appear in a group may be linked or counted.
+    let visible: Vec<String> = rows.iter().filter(|row| row.4).map(|row| row.1.clone()).collect();
+    let (links_status, links_pending, links) = match activation {
+        ActivationCheck::Enabled { profile_id } => {
+            ("ready", 0, links_among(&mut tx, &profile_id, &visible).await?)
+        }
+        ActivationCheck::Disabled("coverage_incomplete") => {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM records r WHERE r.id = ANY($1) AND r.state = 'active'
+                   AND NOT EXISTS (SELECT 1 FROM semantic_embeddings e WHERE e.record_id = r.id
+                                   AND e.revision_id = r.head_revision_id AND e.profile_id = $2)",
+            )
+            .bind(&visible)
+            .bind(&semantic.expected_profile_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            // Saying "preparing" for a record the reader cannot see would reveal that it exists.
+            (if waiting > 0 { "preparing" } else { "disabled" }, waiting, Vec::new())
+        }
+        ActivationCheck::Disabled(_) => ("disabled", 0, Vec::new()),
+    };
     tx.commit().await?;
 
     let mut pending = 0;
@@ -560,7 +646,7 @@ pub async fn overview(pool: &PgPool, user_id: &str) -> Result<Overview, ApiError
     if let Some(records) = by_sector.remove(&None) {
         groups.push(Group { sector: None, count: records.len(), records });
     }
-    Ok(Overview { classifier, sectors, groups, pending })
+    Ok(Overview { classifier, sectors, groups, pending, links_status, links_pending, links })
 }
 
 /// A person's choice; it is never overwritten by the model.

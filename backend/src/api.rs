@@ -318,7 +318,7 @@ async fn sector_overview(
     session: Session,
 ) -> Result<Json<crate::sectors::Overview>, ApiError> {
     let user = auth::require_user(&state.pool, &session).await?;
-    Ok(Json(crate::sectors::overview(&state.pool, &user.id).await?))
+    Ok(Json(crate::sectors::overview(&state.pool, &user.id, &state.semantic).await?))
 }
 
 async fn set_record_sector(
