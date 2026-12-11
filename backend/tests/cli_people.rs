@@ -117,6 +117,8 @@ async fn an_unknown_email_waits_until_an_administrator_assigns_it() {
     assert_eq!(assign(&mut admin, "vane@example.test", None).await, 204);
     let after = people(&mut c).await;
     assert_eq!(after["people"][0]["companies"][0]["records"][0]["title"], "Accepted");
+    // The tool is known from the contribution itself, even without an associated email.
+    assert_eq!(names(&after["people"][0]["tools"], "name"), ["Claude Code"]);
     let history: i64 = sqlx::query_scalar("SELECT count(*) FROM person_email_assignments WHERE assigned_by = 'admin'")
         .fetch_one(&c.pool)
         .await

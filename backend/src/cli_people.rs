@@ -195,6 +195,13 @@ pub async fn overview(pool: &PgPool, reader_id: &str, is_admin: bool) -> Result<
         sqlx::query_as("SELECT id, username, active FROM users ORDER BY username")
             .fetch_all(&mut *tx)
             .await?;
+    let registry: HashMap<String, (String, String)> =
+        sqlx::query_as::<_, (String, String, String)>("SELECT id, name, nexus_status FROM agents")
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|(id, name, status)| (id, (name, status)))
+            .collect();
     tx.commit().await?;
 
     // user -> (emails, tools by id, records by company)
@@ -232,9 +239,16 @@ pub async fn overview(pool: &PgPool, reader_id: &str, is_admin: bool) -> Result<
         }
     }
     for (user, wiki_id, company_id, record_id, title, tool, received_at) in contributions {
-        blocks
-            .entry(user)
-            .or_default()
+        let block = blocks.entry(user).or_default();
+        let known = block.tools.entry(tool.clone()).or_insert_with(|| {
+            let (name, status) = registry
+                .get(&tool)
+                .cloned()
+                .unwrap_or_else(|| (tool.clone(), "absent".to_owned()));
+            Tool { agent_id: tool.clone(), name, status, last_seen_at: received_at.clone() }
+        });
+        known.last_seen_at = known.last_seen_at.clone().max(received_at.clone());
+        block
             .companies
             .entry((company_id, wiki_id))
             .or_default()
