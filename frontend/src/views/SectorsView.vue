@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ApiClient, errorMessage } from '../api'
-import type { SectorOverview, SectorRecord, User } from '../types'
+import { linkSummary, type SectorOverview, type SectorRecord, type User } from '../types'
 import SectorNetwork from '../components/SectorNetwork.vue'
 
 const props = defineProps<{ api: ApiClient; user: User }>()
@@ -46,6 +46,7 @@ const related = computed(() => {
     .flatMap(link => {
       const other = link.a === current.record_id ? link.b : link.a
       return records.filter(r => r.wiki_id === link.wiki_id && r.record_id === other)
+        .map(record => ({ record, why: linkSummary(link) }))
     })
 })
 
@@ -127,6 +128,8 @@ onMounted(load)
         </div>
         <p v-if="overview.links_status === 'preparing'" role="status" class="notice">{{ overview.links_pending }} records are still being compared. Similarity lines appear when it finishes.</p>
         <p v-if="overview.links_status === 'disabled'" role="status" class="notice">Similarity lines are not available right now.</p>
+        <p v-if="overview.relations_status === 'ready' && overview.relations_pending" role="status" class="notice">{{ overview.relations_pending }} connections are still being reviewed.</p>
+        <p v-if="overview.relations_status !== 'ready' && overview.links.some(link => !link.confirmed)" role="status" class="notice">AI review is not available. Dashed lines are not confirmed.</p>
         <SectorNetwork v-show="view === 'network'" class="graph" :groups="overview.groups" :links="overview.links" @open="openRecord" />
       </template>
 
@@ -162,7 +165,10 @@ onMounted(load)
           <div v-if="related.length" class="related">
             <h4>Similar records</h4>
             <ul>
-              <li v-for="record in related" :key="record.record_id"><button type="button" @click="openRecord(record)">{{ record.title }}</button></li>
+              <li v-for="item in related" :key="item.record.record_id">
+                <button type="button" @click="openRecord(item.record)">{{ item.record.title }}</button>
+                <small>{{ item.why }}</small>
+              </li>
             </ul>
           </div>
           <label>Sector

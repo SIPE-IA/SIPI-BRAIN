@@ -576,7 +576,14 @@ export interface SectorLink {
   a: string
   b: string
   score: number
+  confirmed: boolean
+  kind: 'same_topic' | 'depends_on' | 'contradicts' | null
+  reason: string | null
 }
+
+const linkKinds = { same_topic: 'Same topic', depends_on: 'Depends on', contradicts: 'Contradicts' }
+export const linkSummary = (link: SectorLink) =>
+  link.kind ? `${linkKinds[link.kind]}: ${link.reason}` : 'Not confirmed: the content looks similar.'
 
 export interface SectorOverview {
   classifier: 'ready' | 'disabled' | 'unavailable'
@@ -586,6 +593,8 @@ export interface SectorOverview {
   links_status: 'ready' | 'preparing' | 'disabled'
   links_pending: number
   links: SectorLink[]
+  relations_status: 'ready' | 'disabled' | 'unavailable'
+  relations_pending: number
 }
 
 export interface CliTool {

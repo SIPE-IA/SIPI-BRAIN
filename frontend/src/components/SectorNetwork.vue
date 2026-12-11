@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { SectorLink, SectorOverview, SectorRecord } from '../types'
+import { linkSummary, type SectorLink, type SectorOverview, type SectorRecord } from '../types'
 
 const props = defineProps<{ groups: SectorOverview['groups']; links: SectorLink[] }>()
 const emit = defineEmits<{ open: [record: SectorRecord] }>()
@@ -86,8 +86,11 @@ const curves = computed(() => props.links.flatMap(link => {
   const mx = (a.x + b.x) / 2 - ((b.y - a.y) / length) * bend
   const my = (a.y + b.y) / 2 + ((b.x - a.x) / length) * bend
   const ends = [key(link.wiki_id, link.a), key(link.wiki_id, link.b)]
-  return [{ id: `${link.a}-${link.b}`, ends, d: `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, title: `${a.record.title} and ${b.record.title}` }]
+  return [{ id: `${link.a}-${link.b}`, link, ends, d: `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, title: `${a.record.title} and ${b.record.title}` }]
 }))
+
+const chosenId = ref<string | null>(null)
+const chosen = computed(() => curves.value.find(c => c.id === chosenId.value))
 
 // The hovered record and the ones it is linked to.
 const lit = computed(() => new Set(curves.value.filter(c => active.value && c.ends.includes(active.value)).flatMap(c => c.ends)))
@@ -99,8 +102,13 @@ const short = (title: string) => title.length > 26 ? `${title.slice(0, 25)}…` 
   <div class="network">
     <ul class="legend" aria-label="Legend">
       <li><span class="key member"></span>Belongs to the company in this sector</li>
-      <li><span class="key similar"></span>Similar content</li>
+      <li><span class="key similar"></span>Confirmed connection</li>
+      <li><span class="key maybe"></span>Similar content, not confirmed</li>
     </ul>
+    <p v-if="curves.length" class="why" role="status">
+      <template v-if="chosen"><strong>{{ chosen.title }}.</strong> {{ linkSummary(chosen.link) }}</template>
+      <template v-else>Choose a line to see why two records are connected.</template>
+    </p>
     <div class="scroll">
       <svg :viewBox="`0 0 ${WIDTH} ${live.height}`" role="group" aria-label="Records by sector and company">
         <g v-for="(sector, s) in live.sectors" :key="sector.key" :class="{ unclassified: sector.unclassified }" :style="{ '--delay': `${s * 90}ms` }">
@@ -114,9 +122,15 @@ const short = (title: string) => title.length > 26 ? `${title.slice(0, 25)}…` 
             <text class="company-section" :x="section.cx" :y="section.cy + 5">{{ section.company }}</text>
           </g>
         </g>
-        <g v-for="curve in curves" :key="curve.id" :class="{ lit: active && curve.ends.includes(active) }">
-          <path class="similar-link" pathLength="1" :d="curve.d"><title>Similar: {{ curve.title }}</title></path>
-          <path class="similar-flow" :d="curve.d" aria-hidden="true" />
+        <g
+          v-for="curve in curves" :key="curve.id" class="connection" role="button" tabindex="0"
+          :class="{ unconfirmed: !curve.link.confirmed, chosen: curve.id === chosenId, lit: active && curve.ends.includes(active) }"
+          :aria-label="`Connection between ${curve.title}`"
+          @click="chosenId = curve.id" @keydown.enter="chosenId = curve.id" @keydown.space.prevent="chosenId = curve.id"
+        >
+          <path class="similar-link" :pathLength="curve.link.confirmed ? 1 : undefined" :d="curve.d"><title>{{ curve.title }}. {{ linkSummary(curve.link) }}</title></path>
+          <path v-if="curve.link.confirmed" class="similar-flow" :d="curve.d" aria-hidden="true" />
+          <path class="hit" :d="curve.d" />
         </g>
         <template v-for="(sector, s) in live.sectors" :key="sector.key">
           <template v-for="section in sector.sections" :key="section.company">
@@ -147,6 +161,13 @@ const short = (title: string) => title.length > 26 ? `${title.slice(0, 25)}…` 
 .legend li { display: flex; align-items: center; gap: 8px; }
 .key { width: 28px; border-top: 2px solid #a9b6d3; }
 .key.similar { border-top: 4px solid #d9480f; }
+.key.maybe { border-top: 3px dashed #d9480f; }
+.why { margin: 0 0 8px; font-size: 14px; }
+.connection { cursor: pointer; }
+.hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; }
+.unconfirmed .similar-link { stroke-width: 3; opacity: 0.6; stroke-dasharray: 8 8; animation: appear 300ms ease 600ms both; }
+.connection:focus-visible { outline: none; }
+.connection.chosen .similar-link, .connection:focus-visible .similar-link { stroke-width: 7; opacity: 1; }
 .scroll { overflow-x: auto; }
 svg { display: block; width: 100%; min-width: 700px; }
 .sector-box { fill: #f8f9fc; stroke: var(--layer-global); stroke-width: 1.5; }
@@ -177,7 +198,7 @@ text { text-anchor: middle; font-size: 14px; fill: var(--ink); }
 @keyframes appear { from { opacity: 0; } }
 @keyframes pulse { 0% { opacity: 0.5; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(1.4); } }
 @media (prefers-reduced-motion: reduce) {
-  .record-node, .member-link, .similar-link { animation: appear 300ms ease both; }
+  .record-node, .member-link, .similar-link, .unconfirmed .similar-link { animation: appear 300ms ease both; }
   .unclassified .sector-box { animation: none; }
   .halo, .similar-flow { display: none; }
   .record-node circle, .similar-link { transition: none; }

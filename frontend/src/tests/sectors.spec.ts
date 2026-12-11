@@ -12,7 +12,9 @@ function overview(classifier = 'ready') {
     pending: 2,
     links_status: 'ready',
     links_pending: 0,
-    links: [{ wiki_id: 'insight', a: 'r-1', b: 'r-2', score: 0.93 }],
+    links: [{ wiki_id: 'insight', a: 'r-1', b: 'r-2', score: 0.93, confirmed: true, kind: 'same_topic', reason: 'Ambos hablan de rutas.' }],
+    relations_status: 'ready',
+    relations_pending: 0,
     sectors: [logistics, salud],
     groups: [
       { sector: logistics, count: 1, records: [{ wiki_id: 'insight', record_id: 'r-1', title: 'Truck routes', company_id: 'acme', source: 'auto' }] },
@@ -66,7 +68,7 @@ test('shows records grouped by sector and saves a correction once even if the re
 
 test('tells an empty list, a load failure and a disabled classifier apart', async () => {
   const empty = await open('programmer', url => url === '/api/sectors'
-    ? jsonResponse({ classifier: 'disabled', pending: 0, sectors: [], groups: [], links_status: 'disabled', links_pending: 0, links: [] }) : undefined)
+    ? jsonResponse({ classifier: 'disabled', pending: 0, sectors: [], groups: [], links_status: 'disabled', links_pending: 0, links: [], relations_status: 'disabled', relations_pending: 0 }) : undefined)
   expect(empty.text()).toContain('No classified records yet.')
   expect(empty.text()).toContain('Automatic classification is turned off.')
   empty.unmount()
@@ -147,7 +149,7 @@ test('splits each sector by company, draws similarity lines and lists related re
     const sections = app.findAll('.network .company-section')
     expect(sections.map(s => s.text())).toEqual(['acme', 'acme'])
     expect(app.findAll('.network .similar-link')).toHaveLength(1)
-    expect(app.text()).toContain('Similar content')
+    expect(app.text()).toContain('Confirmed connection')
 
     await app.get('.record-node[aria-label^="Truck routes"]').trigger('click')
     await flushPromises()
@@ -198,5 +200,42 @@ test.each([
   } finally {
     app.unmount()
     vi.unstubAllGlobals()
+  }
+})
+
+test('explains a confirmed connection when its line is chosen', async () => {
+  const app = await open('programmer', url => {
+    if (url === '/api/sectors') return jsonResponse(overview())
+    if (url.startsWith('/api/wikis/insight/records/')) return jsonResponse({ revision: { body_markdown: 'Synthetic body' } })
+  })
+  try {
+    expect(app.find('.network .connection.unconfirmed').exists()).toBe(false)
+    expect(app.get('.network .why').text()).toContain('Choose a line')
+    await app.get('.network .connection').trigger('keydown', { key: 'Enter' })
+    expect(app.get('.network .why').text()).toContain('Same topic')
+    expect(app.get('.network .why').text()).toContain('Ambos hablan de rutas.')
+
+    await app.get('.record-node[aria-label^="Truck routes"]').trigger('click')
+    await flushPromises()
+    expect(app.get('dialog .related').text()).toContain('Same topic: Ambos hablan de rutas.')
+  } finally {
+    app.unmount()
+  }
+})
+
+test.each([
+  ['ready', 2, '2 connections are still being reviewed.'],
+  ['disabled', 1, 'AI review is not available. Dashed lines are not confirmed.'],
+  ['unavailable', 1, 'AI review is not available. Dashed lines are not confirmed.'],
+])('marks unconfirmed lines when the review is %s', async (status, waiting, notice) => {
+  const app = await open('programmer', url => url === '/api/sectors'
+    ? jsonResponse({ ...overview(), relations_status: status, relations_pending: waiting,
+      links: [{ wiki_id: 'insight', a: 'r-1', b: 'r-2', score: 0.9, confirmed: false, kind: null, reason: null }] }) : undefined)
+  try {
+    expect(app.text()).toContain(notice)
+    await app.get('.network .connection.unconfirmed').trigger('click')
+    expect(app.get('.network .why').text()).toContain('Not confirmed')
+  } finally {
+    app.unmount()
   }
 })
