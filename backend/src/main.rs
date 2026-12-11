@@ -85,6 +85,20 @@ enum SemanticIndexAction {
         #[arg(long)]
         operator: Option<String>,
     },
+    /// Turn on semantic search, record links and hybrid retrieval, after the evaluation passed.
+    Activate {
+        #[arg(long)]
+        operator: String,
+        #[arg(long)]
+        web_verified: bool,
+        #[arg(long)]
+        agent_verified: bool,
+    },
+    /// Turn semantic search off for both channels.
+    Deactivate {
+        #[arg(long)]
+        operator: String,
+    },
     /// Requeue a failed job for the current active revision of a record.
     Retry {
         #[arg(long)]
@@ -218,6 +232,39 @@ async fn run(cli: Cli) -> Result<(), String> {
             println!("Global publication approver designated.");
         }
         Command::SemanticIndex { action } => match action {
+            SemanticIndexAction::Activate {
+                operator,
+                web_verified,
+                agent_verified,
+            } => {
+                let runtime = sipibrain::semantic_search::SemanticRuntime::default();
+                let check = semantic_ops::set_semantic_activation(
+                    &pool, &runtime, &operator, true, web_verified, agent_verified,
+                )
+                .await
+                .map_err(|e| match e.0 {
+                    sipibrain::models::ErrorCode::Forbidden => "Operator authorization required.",
+                    sipibrain::models::ErrorCode::ConflictChanged => {
+                        "Some records are not indexed yet; nothing was activated."
+                    }
+                    _ => "Both channels must be verified for the deployed profile; nothing was activated.",
+                })?;
+                match check {
+                    sipibrain::semantic_search::ActivationCheck::Enabled { profile_id } => {
+                        println!("Semantic search enabled with profile {profile_id}.");
+                    }
+                    sipibrain::semantic_search::ActivationCheck::Disabled(reason) => {
+                        return Err(format!("Semantic search stays disabled: {reason}."));
+                    }
+                }
+            }
+            SemanticIndexAction::Deactivate { operator } => {
+                let runtime = sipibrain::semantic_search::SemanticRuntime::default();
+                semantic_ops::set_semantic_activation(&pool, &runtime, &operator, false, false, false)
+                    .await
+                    .map_err(|_| "Operator authorization required.")?;
+                println!("Semantic search disabled.");
+            }
             SemanticIndexAction::Status {
                 wiki_id,
                 profile_id,
@@ -284,6 +331,9 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .local_addr()
                 .map_err(|_| "Cannot resolve listener address.")?;
             let origin = config::origin(bound)?;
+            if std::env::var_os(semantic_index::MODEL_DIR_VAR).is_some() {
+                tokio::spawn(semantic_index::run(pool.clone()));
+            }
             if let Some(classifier) = sipibrain::sectors::Classifier::from_env() {
                 tokio::spawn(sipibrain::sectors::run(pool.clone(), classifier));
             }

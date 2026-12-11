@@ -2,8 +2,8 @@ use crate::{
     access, db,
     models::{ApiError, ErrorCode, User},
     semantic_index::{
-        DEFAULT_MODEL_DIGEST, DEFAULT_PROFILE_ID, EmbedKind, SemanticEmbedder, count_tokens,
-        default_embedder, format_pgvector_literal, uncovered_eligible_count,
+        EmbedKind, SemanticEmbedder, SemanticProfile, count_tokens, default_embedder,
+        format_pgvector_literal, uncovered_eligible_count,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -31,11 +31,12 @@ pub struct SemanticRuntime {
 
 impl Default for SemanticRuntime {
     fn default() -> Self {
+        let profile = SemanticProfile::configured();
         Self {
             embedder: default_embedder(),
-            expected_profile_id: DEFAULT_PROFILE_ID.to_owned(),
-            expected_model_digest: DEFAULT_MODEL_DIGEST.to_owned(),
-            deployed_artifact_digest: DEFAULT_MODEL_DIGEST.to_owned(),
+            expected_profile_id: profile.profile_id,
+            expected_model_digest: profile.model_digest.clone(),
+            deployed_artifact_digest: profile.model_digest,
             isolated_eval_mode: false,
         }
     }

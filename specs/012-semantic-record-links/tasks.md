@@ -6,18 +6,18 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 [P] Crear `scripts/semantic-inference/requirements.txt` con versiones fijadas de `onnxruntime`, `tokenizers` y `numpy`
-- [ ] T002 [P] Crear `scripts/semantic-inference/download_model.py <carpeta>`: descarga `onnx/model.onnx` y `onnx/tokenizer.json` de `intfloat/multilingual-e5-small` en la revisión `614241f622f53c4eeff9890bdc4f31cfecc418b3`, verifica los SHA-256 de `research.md` y borra el archivo si no coincide; incluye autocomprobación del rechazo por hash incorrecto
-- [ ] T003 Crear el entorno virtual en `C:\Users\kfernandez\sipi-dev\semantic-venv`, instalar `requirements.txt` y ejecutar la descarga (unos 490 MB) en `C:\Users\kfernandez\sipi-dev\models\e5-small`
+- [X] T001 [P] Crear `scripts/semantic-inference/requirements.txt` con versiones fijadas de `onnxruntime`, `tokenizers` y `numpy`
+- [X] T002 [P] Crear `scripts/semantic-inference/download_model.py <carpeta>`: descarga `onnx/model.onnx` y `onnx/tokenizer.json` de `intfloat/multilingual-e5-small` en la revisión `614241f622f53c4eeff9890bdc4f31cfecc418b3`, verifica los SHA-256 de `research.md` y borra el archivo si no coincide; incluye autocomprobación del rechazo por hash incorrecto
+- [X] T003 Crear el entorno virtual en `C:\Users\kfernandez\sipi-dev\semantic-venv`, instalar `requirements.txt` y ejecutar la descarga (unos 490 MB) en `C:\Users\kfernandez\sipi-dev\models\e5-small`
 
 ## Phase 2: Foundational (bloquea todas las historias)
 
-- [ ] T004 En `scripts/semantic-inference/server.py`, usar el modelo ONNX cuando `SIPIBRAIN_SEMANTIC_MODEL_DIR` esté definido (prefijos `query:`/`passage:`, máximo 512 tokens, agrupación por media y normalización L2); si el directorio está definido y el modelo no carga, responder error sin recurrir al método determinista. Cargar el modelo al arrancar el proceso y, en `backend/src/semantic_index.rs`, dar a la primera petición un límite de 120 segundos (las siguientes siguen en 10). Contrastar estos parámetros con la ficha del modelo
-- [ ] T005 Escribir en `backend/tests/semantic_index.rs` las pruebas del perfil: con directorio de modelo, perfil `e5-small-onnx-v1` y `model_digest` = SHA-256 de `model.onnx`; sin él, el perfil determinista actual
-- [ ] T006 Implementar la selección de perfil en `backend/src/semantic_index.rs` y `backend/src/semantic_search.rs`, usada igual por el servidor web (`backend/src/api.rs`) y por el proceso del canal de agentes (`backend/src/main.rs`), y actualizar `PINNED_WORKER_DIGEST` y `scripts/semantic-inference/manifest.json` tras el cambio de `server.py`
-- [ ] T007 Arrancar en `backend/src/main.rs` un indexador en segundo plano (como `sectors::run`) que registre el perfil y ejecute `index_all_pending` cada 10 segundos; un fallo se registra y se reintenta sin detener el servidor
-- [ ] T008 Escribir en `backend/tests/semantic_activation.rs` las pruebas de activar y desactivar: sin `--web-verified` y `--agent-verified`, o con cobertura menor al 100 %, todo queda desactivado
-- [ ] T009 Añadir en `backend/src/main.rs` los comandos `semantic-index activate --operator <usuario> --web-verified --agent-verified` y `semantic-index deactivate --operator <usuario>`, solo para operadores autorizados, sobre `set_activation_state`
+- [X] T004 En `scripts/semantic-inference/server.py`, usar el modelo ONNX cuando `SIPIBRAIN_SEMANTIC_MODEL_DIR` esté definido (prefijos `query:`/`passage:`, máximo 512 tokens, agrupación por media y normalización L2); si el directorio está definido y el modelo no carga, responder error sin recurrir al método determinista. Cargar el modelo al arrancar el proceso y, en `backend/src/semantic_index.rs`, dar a la primera petición un límite de 120 segundos (las siguientes siguen en 10). Contrastar estos parámetros con la ficha del modelo
+- [X] T005 Escribir en `backend/tests/semantic_index.rs` las pruebas del perfil: con directorio de modelo, perfil `e5-small-onnx-v1` y `model_digest` = SHA-256 de `model.onnx`; sin él, el perfil determinista actual
+- [X] T006 Implementar la selección de perfil en `backend/src/semantic_index.rs` y `backend/src/semantic_search.rs`, usada igual por el servidor web (`backend/src/api.rs`) y por el proceso del canal de agentes (`backend/src/main.rs`), y actualizar `PINNED_WORKER_DIGEST` y `scripts/semantic-inference/manifest.json` tras el cambio de `server.py`
+- [X] T007 Arrancar en `backend/src/main.rs` un indexador en segundo plano (como `sectors::run`) que registre el perfil y ejecute `index_all_pending` cada 10 segundos; un fallo se registra y se reintenta sin detener el servidor
+- [X] T008 Escribir en `backend/tests/semantic_activation.rs` las pruebas de activar y desactivar: sin `--web-verified` y `--agent-verified`, o con cobertura menor al 100 %, todo queda desactivado
+- [X] T009 Añadir en `backend/src/main.rs` los comandos `semantic-index activate --operator <usuario> --web-verified --agent-verified` y `semantic-index deactivate --operator <usuario>`, solo para operadores autorizados, sobre `set_activation_state`
 
 **Checkpoint**: los registros se indexan solos y la función se puede activar y desactivar.
 

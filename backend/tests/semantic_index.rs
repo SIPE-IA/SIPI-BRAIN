@@ -264,3 +264,17 @@ async fn multi_chunk_segmentation_and_source_passage_exclusion() {
     .unwrap();
     assert!(stored_chunks >= 2);
 }
+
+#[test]
+fn a_model_directory_selects_the_real_model_profile() {
+    let real = SemanticProfile::for_model_dir(Some("C:/models/e5-small"));
+    assert_eq!(real.profile_id, "e5-small-onnx-v1");
+    assert_eq!(
+        real.model_digest,
+        "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"
+    );
+    assert_eq!(real.dimension, SEMANTIC_DIMENSION as i32);
+    for unset in [None, Some(""), Some("  ")] {
+        assert_eq!(SemanticProfile::for_model_dir(unset), SemanticProfile::default_candidate());
+    }
+}

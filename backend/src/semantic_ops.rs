@@ -1,4 +1,5 @@
 use crate::{
+    semantic_search::{ActivationCheck, ActivationEvidence, SemanticRuntime, set_activation_state},
     db,
     models::{ApiError, ErrorCode},
 };
@@ -45,6 +46,29 @@ async fn authorize_operator_on(
     .fetch_optional(conn)
     .await?
     .ok_or(ApiError(ErrorCode::Forbidden))
+}
+
+/// Turns semantic search and everything built on it on or off, for both channels at once.
+/// Turning it on states that the operator verified the evaluation on the web and agent channels.
+pub async fn set_semantic_activation(
+    pool: &PgPool,
+    runtime: &SemanticRuntime,
+    operator_username: &str,
+    enable: bool,
+    web_verified: bool,
+    agent_verified: bool,
+) -> Result<ActivationCheck, ApiError> {
+    let mut conn = pool.acquire().await?;
+    let operator_id = authorize_operator_on(&mut conn, operator_username).await?;
+    drop(conn);
+    let evidence = enable.then(|| ActivationEvidence {
+        profile_id: runtime.expected_profile_id.clone(),
+        artifact_digest: runtime.deployed_artifact_digest.clone(),
+        evidence_verified: web_verified && agent_verified,
+        web_channel_verified: web_verified,
+        agent_channel_verified: agent_verified,
+    });
+    set_activation_state(pool, runtime, &operator_id, enable, evidence).await
 }
 
 /// Private read-only operator status query for eligible records not yet `ready` in `(wiki_id, profile_id)`.
