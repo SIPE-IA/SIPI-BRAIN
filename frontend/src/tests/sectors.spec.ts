@@ -117,3 +117,20 @@ test('an administrator can change the sector of a whole company', async () => {
     app.unmount()
   }
 })
+
+test('draws one node per record and opens its detail in a window', async () => {
+  const app = await open('programmer', url => {
+    if (url === '/api/sectors') return jsonResponse(overview())
+    if (url === '/api/wikis/insight/records/r-1') return jsonResponse({ revision: { body_markdown: 'Trucks leave at dawn.' } })
+  })
+  try {
+    expect(app.findAll('.network .record-node')).toHaveLength(2)
+    await app.get('.record-node[aria-label^="Truck routes"]').trigger('click')
+    await flushPromises()
+    expect(app.get('dialog[open]').text()).toContain('Trucks leave at dawn.')
+    await app.get('dialog .close-detail').trigger('click')
+    expect(app.find('dialog').exists()).toBe(false)
+  } finally {
+    app.unmount()
+  }
+})
