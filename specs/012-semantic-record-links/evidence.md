@@ -25,7 +25,18 @@ Resultado: **pasa** (mínimo 90 %).
 | 0,91 | 8 | 5 | 62 % |
 | 0,92 | 5 | 3 | 60 % |
 
-Resultado: **no alcanza** el 80 % exigido. Las puntuaciones de este modelo se concentran entre 0,84 y 0,92, así que subir el umbral elimina aciertos y errores por igual. Dos variantes llegan al 80 %, pero solo mostrando 5 líneas (4 correctas): unir únicamente cuando cada registro es el más parecido del otro, o usar el prefijo `query:`. Pendiente de decisión del usuario.
+Con esa regla (hasta 3 líneas por registro) no se alcanzaba el 80 %: las puntuaciones de este modelo se concentran entre 0,84 y 0,92.
+
+### Regla aplicada desde el 2026-12-11
+
+Decisión del usuario: unir solo cuando cada registro es el más parecido al otro.
+
+| Umbral | Líneas | Correctas | Precisión |
+|---|---|---|---|
+| 0,84 a 0,90 (aplicado: 0,88) | 5 | 4 | 80 % |
+| 0,91 a 0,92 | 3 | 2 | 67 % |
+
+Resultado: **pasa**, con poco margen: son solo 5 líneas y la regla se eligió sobre este mismo conjunto, así que con datos reales puede variar.
 
 ## SC-004: tiempo con 100 registros
 
@@ -33,7 +44,7 @@ Prueba `a_hundred_records_open_in_under_three_seconds` (base de datos de prueba,
 
 ## Activación local
 
-Los 6 registros activos quedaron indexados y `semantic-index activate` terminó habilitado. La pantalla Sectors muestra las secciones por sector y empresa y la ventana de registro, sin errores en el navegador. No dibuja líneas: la pareja más parecida puntúa 0,896, por debajo del umbral de 0,90.
+Los 6 registros activos quedaron indexados y `semantic-index activate` terminó habilitado. La pantalla Sectors muestra las secciones por sector y empresa y la ventana de registro, sin errores en el navegador. Con el umbral inicial de 0,90 no dibujaba líneas (la pareja más parecida puntúa 0,896).
 
 ## Suites
 
@@ -41,6 +52,5 @@ Backend: 167 pruebas, sin fallos. Frontend: 50 pruebas, comprobación de tipos y
 
 ## Pendiente
 
-- Decidir qué hacer con SC-001.
 - Escenario 5 del quickstart en vivo (un registro nuevo aparece unido en menos de un minuto). Las pruebas automatizadas lo cubren tras una pasada del indexador, que se ejecuta cada 10 segundos.
 - Escenarios 1 y 8 en vivo (pantalla desactivada); cubiertos por pruebas automatizadas.

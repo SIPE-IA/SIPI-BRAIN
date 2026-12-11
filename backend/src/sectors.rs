@@ -9,7 +9,11 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
-use std::{collections::HashMap, process::Stdio, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    process::Stdio,
+    time::Duration,
+};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 const UNCLASSIFIED: &str = "Sin clasificar";
@@ -492,11 +496,9 @@ pub struct Link {
     pub score: f64,
 }
 
-const MAX_LINKS_PER_RECORD: u8 = 3;
-
 /// Minimum similarity for a link. Each encoder scores on its own scale.
 fn link_threshold(profile_id: &str) -> f64 {
-    if profile_id == ONNX_PROFILE_ID { 0.90 } else { 0.60 }
+    if profile_id == ONNX_PROFILE_ID { 0.88 } else { 0.60 }
 }
 
 /// `visible` must already be filtered by the reader's permissions.
@@ -522,16 +524,16 @@ async fn links_among(
     .bind(link_threshold(profile_id))
     .fetch_all(conn)
     .await?;
-    // Closest pairs first, so each record keeps its best neighbours.
-    let mut used: HashMap<String, u8> = HashMap::new();
+    // A pair is shown only when each record is the other's closest: the first
+    // row that mentions a record is its closest pair.
+    let mut seen = HashSet::new();
     let mut links = Vec::new();
     for (wiki_id, a, b, score) in rows {
-        if [&a, &b].iter().any(|id| used.get(*id).is_some_and(|n| *n >= MAX_LINKS_PER_RECORD)) {
-            continue;
+        let new_a = seen.insert(a.clone());
+        let new_b = seen.insert(b.clone());
+        if new_a && new_b {
+            links.push(Link { wiki_id, a, b, score });
         }
-        *used.entry(a.clone()).or_default() += 1;
-        *used.entry(b.clone()).or_default() += 1;
-        links.push(Link { wiki_id, a, b, score });
     }
     Ok(links)
 }

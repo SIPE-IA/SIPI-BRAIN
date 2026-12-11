@@ -16,4 +16,4 @@ Sin tablas ni columnas nuevas.
 | `a`, `b` | Dos registros distintos, cada par una sola vez |
 | `score` | `1 - distancia coseno` mínima entre sus fragmentos |
 
-Condiciones: misma `wiki_id` y `company_id`; ambos `active`, no retirados y en su revisión vigente; el usuario puede leer ambos; `score` igual o mayor que el umbral; máximo 3 relaciones por registro.
+Condiciones: misma `wiki_id` y `company_id`; ambos `active`, no retirados y en su revisión vigente; el usuario puede leer ambos; `score` igual o mayor que el umbral; cada registro es el más parecido al otro (máximo una relación por registro).

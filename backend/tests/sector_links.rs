@@ -154,7 +154,7 @@ async fn only_similar_records_of_one_company_are_linked_and_only_for_readers() {
 }
 
 #[tokio::test]
-async fn a_record_shows_at_most_three_links() {
+async fn a_record_is_linked_only_to_its_closest_one() {
     let mut c = companies().await;
     let mut ids = Vec::new();
     for _ in 0..6 {
@@ -165,28 +165,31 @@ async fn a_record_shows_at_most_three_links() {
     let links = pairs(&overview(&c, "one").await);
     assert!(!links.is_empty());
     for id in &ids {
-        assert!(links.iter().filter(|pair| pair.contains(id)).count() <= 3);
+        assert!(links.iter().filter(|pair| pair.contains(id)).count() <= 1);
     }
 }
 
 #[tokio::test]
 async fn withdrawn_and_conflicted_records_have_no_links() {
     let mut c = companies().await;
-    let first = record(&mut c, "company-a", STOCK).await;
-    let withdrawn = record(&mut c, "company-a", STOCK).await;
-    let conflicted = record(&mut c, "company-a", STOCK).await;
+    let stock = record(&mut c, "company-a", STOCK).await;
+    let stock_twin = record(&mut c, "company-a", STOCK).await;
+    let login = record(&mut c, "company-a", LOGIN).await;
+    let login_twin = record(&mut c, "company-a", LOGIN).await;
     index(&c).await;
     activate(&c).await;
-    assert_eq!(pairs(&overview(&c, "one").await).len(), 3);
+    assert_eq!(pairs(&overview(&c, "one").await).len(), 2);
 
     sqlx::query("INSERT INTO record_withdrawals(record_id,withdrawn_by,withdrawn_at) VALUES($1,'one','2026-12-10T00:00:00Z')")
-        .bind(&withdrawn)
+        .bind(&stock)
         .execute(&c.pool)
         .await
         .unwrap();
-    assert_eq!(pairs(&overview(&c, "one").await), [sorted(&first, &conflicted)]);
+    let left = pairs(&overview(&c, "one").await);
+    assert_eq!(left, [sorted(&login, &login_twin)]);
+    assert!(!left[0].contains(&stock_twin));
     sqlx::query("UPDATE records SET state = 'conflicted' WHERE id = $1")
-        .bind(&conflicted)
+        .bind(&login)
         .execute(&c.pool)
         .await
         .unwrap();

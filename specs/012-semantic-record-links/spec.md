@@ -72,7 +72,7 @@ Cuando las relaciones no se pueden calcular, la pantalla lo dice y el resto sigu
 - Una persona sin permiso sobre un registro no ve ni el registro ni sus líneas, ni puede deducir que existe por un contador o un aviso.
 - Si se revoca un permiso, la siguiente consulta ya no muestra esas relaciones.
 - Un registro con contenido contradictorio sin resolver no debe presentar la relación como confirmación de su contenido.
-- Muchos registros parecidos entre sí no deben convertir la red en una maraña ilegible: cada registro muestra como máximo sus tres relaciones más cercanas.
+- Muchos registros parecidos entre sí no deben convertir la red en una maraña ilegible: cada registro muestra como máximo una relación.
 
 ## Requirements *(mandatory)*
 
@@ -82,7 +82,7 @@ Cuando las relaciones no se pueden calcular, la pantalla lo dice y el resto sigu
 - **FR-002**: Las líneas de parecido DEBEN distinguirse visualmente de las de pertenencia a un sector, con una leyenda que lo explique.
 - **FR-003**: El sistema NO DEBE relacionar registros de empresas distintas.
 - **FR-004**: Una relación solo DEBE mostrarse a quien tenga permiso vigente para leer ambos registros, comprobado en cada consulta.
-- **FR-005**: Cada registro DEBE mostrar como máximo sus tres relaciones más cercanas por encima del umbral de parecido.
+- **FR-005**: Dos registros DEBEN unirse solo cuando cada uno es el más parecido al otro y superan el umbral de parecido; cada registro muestra como máximo una relación. (Decisión del usuario del 2026-12-11 para cumplir SC-001.)
 - **FR-006**: La ventana de detalle de un registro DEBE listar sus relacionados y permitir abrirlos.
 - **FR-007**: Las relaciones DEBEN calcularse solo sobre el conocimiento vigente de la wiki; nunca sobre las fuentes originales, versiones obsoletas ni contenido retirado.
 - **FR-008**: Los registros existentes y los nuevos DEBEN prepararse automáticamente, sin modificar su contenido; un fallo de preparación no DEBE impedir guardar y DEBE poder reintentarse.

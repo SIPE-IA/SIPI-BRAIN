@@ -28,11 +28,13 @@ scored = sorted(
 print("threshold  lines  correct  precision  records_linked")
 for step in range(84, 95):
     threshold = step / 100
-    used, shown = {}, []
-    for score, i, j in scored:  # same rule as the server: closest first, at most 3 per record
-        if score >= threshold and used.get(i, 0) < 3 and used.get(j, 0) < 3:
-            used[i], used[j] = used.get(i, 0) + 1, used.get(j, 0) + 1
+    seen, shown = set(), []
+    for score, i, j in scored:  # same rule as the server: each must be the other's closest
+        if score < threshold:
+            break
+        if i not in seen and j not in seen:
             shown.append((i, j))
+        seen |= {i, j}
     good = sum(records[i]["topic"] == records[j]["topic"] for i, j in shown)
     precision = good / len(shown) if shown else 0
-    print(f"{threshold:9.2f}  {len(shown):5}  {good:7}  {precision:9.2f}  {len(used):14}")
+    print(f"{threshold:9.2f}  {len(shown):5}  {good:7}  {precision:9.2f}  {2 * len(shown):14}")

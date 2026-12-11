@@ -25,7 +25,7 @@
 
 ## Cálculo de relaciones
 
-- **Decision**: consulta SQL al abrir la pantalla; distancia coseno mínima entre fragmentos; máximo 3 por registro, asignadas de la más cercana a la más lejana.
+- **Decision**: consulta SQL al abrir la pantalla; distancia coseno mínima entre fragmentos; solo parejas en las que cada registro es el más parecido al otro (antes, hasta 3 por registro: 64 % de precisión).
 - **Rationale**: con cientos de registros no hace falta guardar el resultado, y los permisos se aplican siempre al día.
 - **Alternatives considered**: tabla de relaciones precalculada (habría que invalidarla al cambiar permisos o revisiones).
 
