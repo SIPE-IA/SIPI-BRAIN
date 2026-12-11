@@ -14,7 +14,7 @@
 
 - [X] T002 In `backend/src/sectors.rs`, extract the CLI call from `Classifier::ask` into `pub(crate) async fn ask_json(&self, system: &str, prompt: &str) -> Result<serde_json::Value, Step>` keeping every flag, the 60 s timeout and the Markdown-fence handling; `ask` uses it. Make `command` and `reachable` visible to the crate. `backend/tests/sectors.rs` must pass unchanged
 - [X] T003 Move the fake Claude CLI helper from `backend/tests/sectors.rs` (creates `claude.cmd` / `claude` in a temp directory) into `backend/tests/common/` so `sectors.rs` and `record_relations.rs` share it
-- [X] T004 Create `backend/src/relations.rs` (add `pub mod relations` in `backend/src/lib.rs`) with `candidates(conn, profile_id, record_ids)`: a pair is a candidate when one record is among the 5 most similar of the other, same `wiki_id` and `company_id`, both `state = 'active'`, not withdrawn, embeddings of the head revision, similarity ≥ 0.84 for `ONNX_PROFILE_ID` or ≥ 0.45 otherwise. Returns wiki, a, b (`a < b` COLLATE "C"), revision_a, revision_b, score. Add a test in `backend/tests/record_relations.rs`: 7 similar records give each one at most 5 own neighbours, and no pair crosses companies
+- [X] T004 Create `backend/src/relations.rs` (add `pub mod relations` in `backend/src/lib.rs`) with `candidates(conn, profile_id, record_ids)`: a pair is a candidate when one record is among the 5 most similar of the other, same `wiki_id` and `company_id`, both `state = 'active'`, not withdrawn, embeddings of the head revision, similarity ≥ 0.88 (calibrated in T017) for `ONNX_PROFILE_ID` or ≥ 0.45 otherwise. Returns wiki, a, b (`a < b` COLLATE "C"), revision_a, revision_b, score. Add a test in `backend/tests/record_relations.rs`: 7 similar records give each one at most 5 own neighbours, and no pair crosses companies
 
 **Checkpoint**: candidates exist; existing sector tests pass.
 
@@ -53,10 +53,10 @@
 
 ## Phase 6: Polish
 
-- [ ] T017 Calibrate the 0.84 candidate threshold with `specs/012-semantic-record-links/evaluation/records.json` (adapt `measure.py`) and record the result in `specs/014-llm-record-relations/research.md` section 3
-- [ ] T018 Create `specs/014-llm-record-relations/evaluation/pairs.json` with 40 synthetic Spanish pairs labelled by hand (20 related, 20 not, including same-vocabulary traps and one pair with instructions aimed at the AI) and a script `evaluation/evaluate.py` that sends each through the real CLI with `claude-haiku-5-5`; record the score (SC-001 needs ≥ 34) in `specs/014-llm-record-relations/evidence.md`
+- [X] T017 Calibrate the 0.84 candidate threshold with `specs/012-semantic-record-links/evaluation/records.json` (adapt `measure.py`) and record the result in `specs/014-llm-record-relations/research.md` section 3
+- [X] T018 Create `specs/014-llm-record-relations/evaluation/pairs.json` with 40 synthetic Spanish pairs labelled by hand (20 related, 20 not, including same-vocabulary traps and one pair with instructions aimed at the AI) and an ignored test `evaluate_pairs` in `backend/src/relations.rs`, so the server's own prompt is measured, that sends each through the real CLI with `claude-haiku-5-5`; record the score (SC-001 needs ≥ 34) in `specs/014-llm-record-relations/evidence.md`
 - [ ] T019 Run the full backend suite, `npm --prefix frontend run typecheck`, `npm --prefix frontend test`, `npm --prefix frontend run build`; run `sipibrain init-db` on the dev database, set `SIPIBRAIN_RELATION_MODEL=claude-haiku-5-5` and walk the 4 scenarios of `quickstart.md`; record results in `evidence.md`
-- [ ] T020 [P] Add the `[014]` line to `AGENTS.md` (variable name, record text leaves the server, verdicts stored per revision pair) and the 014 row to `specs/README.md`
+- [X] T020 [P] Add the `[014]` line to `AGENTS.md` (variable name, record text leaves the server, verdicts stored per revision pair) and the 014 row to `specs/README.md`
 
 ## Dependencies
 

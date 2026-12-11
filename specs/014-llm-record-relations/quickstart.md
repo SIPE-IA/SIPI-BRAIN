@@ -26,3 +26,7 @@ npm --prefix frontend test
 ## SC-001
 
 Pasar los 40 pares de `evaluation/pairs.json` por el CLI real; deben coincidir al menos 34.
+
+```sh
+SIPIBRAIN_RELATION_MODEL=claude-haiku-5-5 cargo test --manifest-path backend/Cargo.toml --lib evaluate_pairs -- --ignored --nocapture
+```

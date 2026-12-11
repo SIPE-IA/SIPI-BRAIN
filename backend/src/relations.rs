@@ -11,7 +11,10 @@ use crate::{
 };
 use serde::Deserialize;
 use sqlx::{PgConnection, PgPool};
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 const NEIGHBOURS: i64 = 5;
 const MAX_BODY_CHARS: usize = 4000;
@@ -25,7 +28,7 @@ pub fn relator_from_env() -> Option<Classifier> {
 
 /// Wider than the similarity lines of spec 012, because the model discards the false ones.
 fn candidate_threshold(profile_id: &str) -> f64 {
-    if profile_id == ONNX_PROFILE_ID { 0.84 } else { 0.45 }
+    if profile_id == ONNX_PROFILE_ID { 0.88 } else { 0.45 }
 }
 
 /// Two similar records of one company, with the stored verdict about their current text, if any.
@@ -131,14 +134,39 @@ async fn text_of(conn: &mut PgConnection, revision: &str) -> Result<(String, Str
     .await?)
 }
 
+fn holds_secret((title, body): &(String, String)) -> bool {
+    looks_like_secret(title) || looks_like_secret(body)
+}
+
+/// Pairs without a verdict that may be sent. One query, because the screen counts them on every read.
+pub async fn count_sendable(conn: &mut PgConnection, pairs: &[&Candidate]) -> Result<usize, ApiError> {
+    let revisions: HashSet<&str> = pairs
+        .iter()
+        .flat_map(|p| [p.revision_a.as_str(), p.revision_b.as_str()])
+        .collect();
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT v.id, r.title, v.body_markdown FROM revisions v JOIN records r ON r.id = v.record_id WHERE v.id = ANY($1)",
+    )
+    .bind(revisions.into_iter().collect::<Vec<_>>())
+    .fetch_all(conn)
+    .await?;
+    let secret: HashSet<String> = rows
+        .into_iter()
+        .filter_map(|(id, title, body)| holds_secret(&(title, body)).then_some(id))
+        .collect();
+    Ok(pairs
+        .iter()
+        .filter(|p| !secret.contains(&p.revision_a) && !secret.contains(&p.revision_b))
+        .count())
+}
+
 /// The two texts of a pair, or `None` if either looks like it holds a secret.
-pub async fn sendable(
+async fn sendable(
     conn: &mut PgConnection,
     pair: &Candidate,
 ) -> Result<Option<[(String, String); 2]>, ApiError> {
     let texts = [text_of(conn, &pair.revision_a).await?, text_of(conn, &pair.revision_b).await?];
-    let secret = texts.iter().any(|(title, body)| looks_like_secret(title) || looks_like_secret(body));
-    Ok((!secret).then_some(texts))
+    Ok((!texts.iter().any(holds_secret)).then_some(texts))
 }
 
 fn prompt(texts: &[(String, String); 2]) -> String {
@@ -283,5 +311,44 @@ pub async fn run(pool: PgPool, relator: Classifier) {
             }
         };
         tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+}
+
+#[cfg(test)]
+mod evaluation {
+    use super::*;
+
+    /// SC-001. It calls the real CLI, so it only runs when asked:
+    /// `SIPIBRAIN_RELATION_MODEL=claude-haiku-5-5 cargo test --lib evaluate_pairs -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn evaluate_pairs() {
+        let model = relator_from_env().expect("set SIPIBRAIN_RELATION_MODEL");
+        let pairs: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../specs/014-llm-record-relations/evaluation/pairs.json"
+        ))
+        .unwrap();
+        let (mut right, mut same_kind) = (0, 0);
+        for (index, pair) in pairs.iter().enumerate() {
+            let texts = ["a", "b"].map(|side| {
+                let text = |field: &str| pair[side][field].as_str().unwrap().to_owned();
+                (text("title"), text("body"))
+            });
+            let answer = model
+                .ask_json("Eres un revisor de relaciones. Responde solo JSON.", &prompt(&texts))
+                .await
+                .ok()
+                .and_then(verdict);
+            let expected = pair["related"].as_bool().unwrap();
+            match answer {
+                Some((related, kind, _)) if related == expected => {
+                    right += 1;
+                    same_kind += usize::from(related && kind.as_deref() == pair["kind"].as_str());
+                }
+                other => println!("pair {index}: expected {expected}, got {other:?}"),
+            }
+        }
+        println!("{right} of {} verdicts match; {same_kind} of 20 related pairs got the labelled kind", pairs.len());
+        assert!(right >= 34);
     }
 }

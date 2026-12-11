@@ -685,12 +685,8 @@ pub async fn overview_with(
                 .filter(|p| p.related.is_some())
                 .map(|p| (p.a.as_str(), p.b.as_str()))
                 .collect();
-            let mut waiting = Vec::new();
-            for pair in pairs.iter().filter(|p| p.related.is_none()) {
-                let sendable = relations::sendable(&mut tx, pair).await?.is_some();
-                relations_pending += usize::from(sendable);
-                waiting.push(pair);
-            }
+            let waiting: Vec<_> = pairs.iter().filter(|p| p.related.is_none()).collect();
+            relations_pending = relations::count_sendable(&mut tx, &waiting).await?;
             if relations_status == "ready" {
                 links.extend(waiting.into_iter().map(|p| {
                     unconfirmed(p.wiki_id.clone(), p.a.clone(), p.b.clone(), p.score)

@@ -14,10 +14,10 @@
 
 ## 3. Candidatos
 
-- **Decision**: un par es candidato si uno está entre los 5 más parecidos del otro, en la misma wiki y empresa, con similitud mínima 0,84 (modelo local) o 0,45 (perfil de pruebas).
+- **Decision**: un par es candidato si uno está entre los 5 más parecidos del otro, en la misma wiki y empresa, con similitud mínima 0,88 (modelo local) o 0,45 (perfil de pruebas).
 - **Rationale**: más amplio que la regla de la spec 012, porque ahora Claude descarta los falsos.
 - **Alternatives**: todos contra todos (coste cuadrático).
-- **Pendiente**: calibrar 0,84 con `specs/012-semantic-record-links/evaluation/records.json`.
+- **Medido** (`evaluation/candidates.py`, 20 registros sintéticos, 17 pares del mismo tema): de 0,80 a 0,86 salen 68 candidatos y en 0,88 salen 63, siempre con 16 de 17 pares; en 0,89 solo 13. Por eso 0,88.
 
 ## 4. Qué se dibuja
 
