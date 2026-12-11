@@ -110,6 +110,6 @@ Al abrir el bloque de una persona se ven las empresas en las que ha trabajado de
 
 - Las personas ya tienen usuario en SIPI Brain.
 - La identidad es declarada y no verificada: quien tenga acceso a un CLI puede escribir el correo de otra persona y guardar contexto a su nombre. El usuario eligió esta opción el 2026-12-11 por facilidad de instalación; conviene revisarla antes de usarla fuera de un equipo de confianza.
-- La captura automática desde los CLIs (especificación 010, FR-025) tampoco: mientras no exista, los bloques de persona mostrarán sus herramientas pero poco o ningún contexto.
+- SIPI Brain ya puede recibir aportes de un CLI. La captura automática (especificación 010, FR-025) no está construida y queda fuera: el contexto aparece cuando el CLI lo envía.
 - Los agentes siguen teniendo su propia memoria; su comportamiento no cambia.
 - Las wikis vacías que hoy existen por herramienta dejan de mostrarse como bloques sueltos; no se borran.
