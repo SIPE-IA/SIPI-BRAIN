@@ -40,6 +40,7 @@ impl FakeClaude {
 
     /// Everything sent to the CLI by its latest call; empty if it was never called.
     pub fn received(&self) -> String {
-        String::from_utf8_lossy(&std::fs::read(self.dir.join("input.txt")).unwrap_or_default()).into_owned()
+        String::from_utf8_lossy(&std::fs::read(self.dir.join("input.txt")).unwrap_or_default())
+            .into_owned()
     }
 }

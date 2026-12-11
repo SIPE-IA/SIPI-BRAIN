@@ -1,0 +1,28 @@
+# The only network entrance. Brain, Nexus and PostgreSQL are never published.
+{
+	admin off
+	# No plain HTTP listener, not even a redirect.
+	auto_https disable_redirects
+	# Clients that connect by IP send no server name.
+	default_sni {$SIPI_LAN_IP}
+}
+
+# Network: only the MCP entrance of Nexus.
+https://{$SIPI_LAN_IP}:9443 {
+	tls internal
+	@mcp path /mcp /mcp/*
+	handle @mcp {
+		reverse_proxy 127.0.0.1:41242
+	}
+	handle {
+		respond 404
+	}
+}
+
+# This PC only (published on 127.0.0.1): the Brain web UI.
+https://localhost:8443 {
+	tls internal
+	@private path /api/nexus-exchange /api/nexus-exchange/* /api/agent-memory /api/agent-memory/*
+	respond @private 404
+	reverse_proxy 127.0.0.1:8080
+}

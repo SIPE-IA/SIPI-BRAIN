@@ -97,20 +97,35 @@ impl TestClient {
         for (table, order_by) in [
             ("agents", "id COLLATE \"C\""),
             ("wikis", "id COLLATE \"C\""),
-            ("wiki_assignments", "user_id COLLATE \"C\", wiki_id COLLATE \"C\""),
+            (
+                "wiki_assignments",
+                "user_id COLLATE \"C\", wiki_id COLLATE \"C\"",
+            ),
             ("clients", "id COLLATE \"C\""),
             ("projects", "id COLLATE \"C\""),
             ("records", "id COLLATE \"C\""),
             ("revisions", "id COLLATE \"C\""),
             ("original_sources", "id COLLATE \"C\""),
-            ("source_references", "revision_id COLLATE \"C\", source_id COLLATE \"C\""),
-            ("record_links", "source_record_id COLLATE \"C\", target_record_id COLLATE \"C\", relation COLLATE \"C\""),
-            ("record_submissions", "author_id COLLATE \"C\", submission_id COLLATE \"C\""),
+            (
+                "source_references",
+                "revision_id COLLATE \"C\", source_id COLLATE \"C\"",
+            ),
+            (
+                "record_links",
+                "source_record_id COLLATE \"C\", target_record_id COLLATE \"C\", relation COLLATE \"C\"",
+            ),
+            (
+                "record_submissions",
+                "author_id COLLATE \"C\", submission_id COLLATE \"C\"",
+            ),
             ("wiki_maintenance", "wiki_id COLLATE \"C\""),
             ("knowledge_reviews", "sequence"),
             ("edit_proposals", "id COLLATE \"C\""),
             ("edit_conflicts", "id COLLATE \"C\""),
-            ("conflict_candidates", "conflict_id COLLATE \"C\", proposal_id COLLATE \"C\""),
+            (
+                "conflict_candidates",
+                "conflict_id COLLATE \"C\", proposal_id COLLATE \"C\"",
+            ),
             ("conflict_resolutions", "id COLLATE \"C\""),
         ] {
             let rows = sqlx::query(&format!("SELECT * FROM {table} ORDER BY {order_by}"))
