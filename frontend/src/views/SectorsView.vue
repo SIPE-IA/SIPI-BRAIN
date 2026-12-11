@@ -233,6 +233,11 @@ onMounted(load)
 
 <style scoped>
 .graph { margin-top: 12px; }
+dialog[open] { animation: rise 220ms cubic-bezier(0.23, 1, 0.32, 1); }
+dialog[open]::backdrop { animation: appear 220ms ease; }
+.group { animation: rise 260ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
+@keyframes appear { from { opacity: 0; } }
 dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; border: 0; border-radius: var(--panel-radius); color: var(--ink); box-shadow: 0 24px 64px #14213d59; }
 dialog::backdrop { background: #14213d73; }
 .window { padding: 20px 24px; }
@@ -260,6 +265,9 @@ h4 { margin: 0 0 8px; }
 .inline button { flex: 0 0 auto; }
 .pick { max-width: 360px; margin-bottom: 12px; }
 .inline + .inline { margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  dialog[open], .group { animation: appear 220ms ease; }
+}
 @media (max-width: 650px) {
   li { grid-template-columns: 1fr; gap: 8px; }
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { SectorLink, SectorOverview, SectorRecord } from '../types'
 
 const props = defineProps<{ groups: SectorOverview['groups']; links: SectorLink[] }>()
@@ -17,6 +17,7 @@ const key = (wiki: string, record: string) => `${wiki}/${record}`
 // Sectors stacked top to bottom; inside each, one section per company, two per row.
 const layout = computed(() => {
   let top = 0
+  let seed = 0
   const sectors = props.groups.map(group => {
     const names = [...new Set(group.records.map(r => r.company_id))].sort()
     const start = top
@@ -29,7 +30,10 @@ const layout = computed(() => {
       const records = group.records.filter(r => r.company_id === company)
       const nodes = records.map((record, i) => {
         const angle = (2 * Math.PI * i) / records.length - (records.length === 2 ? 0 : Math.PI / 2)
-        return { record, x: cx + 135 * Math.cos(angle), y: cy + 100 * Math.sin(angle) }
+        const x = cx + 135 * Math.cos(angle)
+        const y = cy + 100 * Math.sin(angle)
+        // fromX/fromY: where the node starts its entrance, towards the company hub.
+        return { record, x, y, seed: seed++, order: Math.min(i, 6), fromX: (cx - x) * 0.7, fromY: (cy - y) * 0.7 }
       })
       return { company, x, y, width, cx, cy, nodes }
     })
@@ -40,7 +44,36 @@ const layout = computed(() => {
   return { sectors, height: Math.max(top - 12, 0) }
 })
 
-const positions = computed(() => new Map(layout.value.sectors.flatMap(s => s.sections.flatMap(c =>
+// Nodes float a few pixels and their lines follow. Time stops while one is
+// hovered or focused, so the target stays still.
+// shortcut: every frame re-renders the whole SVG; stop the drift if a screen ever shows hundreds of records.
+const active = ref<string | null>(null)
+const clock = ref(0)
+let frame = 0
+let last: number | null = null
+function tick(now: number) {
+  if (last !== null && !active.value) clock.value += now - last
+  last = now
+  frame = requestAnimationFrame(tick)
+}
+onMounted(() => {
+  if (window.matchMedia && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) frame = requestAnimationFrame(tick)
+})
+onBeforeUnmount(() => { if (frame) cancelAnimationFrame(frame) })
+
+const drift = (seed: number, period: number) => 7 * (Math.sin(clock.value / period + seed * 1.7) - Math.sin(seed * 1.7))
+const live = computed(() => ({
+  ...layout.value,
+  sectors: layout.value.sectors.map(sector => ({
+    ...sector,
+    sections: sector.sections.map(section => ({
+      ...section,
+      nodes: section.nodes.map(node => ({ ...node, x: node.x + drift(node.seed, 1100), y: node.y + drift(node.seed + 3, 1400) })),
+    })),
+  })),
+}))
+
+const positions = computed(() => new Map(live.value.sectors.flatMap(s => s.sections.flatMap(c =>
   c.nodes.map(n => [key(n.record.wiki_id, n.record.record_id), n] as const)))))
 
 // Bowed so a line between opposite nodes does not run through the company hub.
@@ -52,8 +85,12 @@ const curves = computed(() => props.links.flatMap(link => {
   const bend = 70
   const mx = (a.x + b.x) / 2 - ((b.y - a.y) / length) * bend
   const my = (a.y + b.y) / 2 + ((b.x - a.x) / length) * bend
-  return [{ id: `${link.a}-${link.b}`, d: `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, title: `${a.record.title} and ${b.record.title}` }]
+  const ends = [key(link.wiki_id, link.a), key(link.wiki_id, link.b)]
+  return [{ id: `${link.a}-${link.b}`, ends, d: `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`, title: `${a.record.title} and ${b.record.title}` }]
 }))
+
+// The hovered record and the ones it is linked to.
+const lit = computed(() => new Set(curves.value.filter(c => active.value && c.ends.includes(active.value)).flatMap(c => c.ends)))
 
 const short = (title: string) => title.length > 26 ? `${title.slice(0, 25)}…` : title
 </script>
@@ -65,24 +102,32 @@ const short = (title: string) => title.length > 26 ? `${title.slice(0, 25)}…` 
       <li><span class="key similar"></span>Similar content</li>
     </ul>
     <div class="scroll">
-      <svg :viewBox="`0 0 ${WIDTH} ${layout.height}`" role="group" aria-label="Records by sector and company">
-        <g v-for="sector in layout.sectors" :key="sector.key" :class="{ unclassified: sector.unclassified }">
+      <svg :viewBox="`0 0 ${WIDTH} ${live.height}`" role="group" aria-label="Records by sector and company">
+        <g v-for="(sector, s) in live.sectors" :key="sector.key" :class="{ unclassified: sector.unclassified }" :style="{ '--delay': `${s * 90}ms` }">
           <rect class="sector-box" x="1" :y="sector.y + 1" :width="WIDTH - 2" :height="sector.height - 2" rx="10" />
           <text class="sector-name" x="16" :y="sector.y + 28">{{ sector.name }} ({{ sector.count }})</text>
           <g v-for="section in sector.sections" :key="section.company">
             <rect class="section-box" :x="section.x" :y="section.y" :width="section.width" :height="SECTION_HEIGHT - 8" rx="8" />
-            <line v-for="node in section.nodes" :key="node.record.record_id" class="member-link" :x1="section.cx" :y1="section.cy" :x2="node.x" :y2="node.y" />
+            <line v-for="node in section.nodes" :key="node.record.record_id" class="member-link" pathLength="1" :x1="section.cx" :y1="section.cy" :x2="node.x" :y2="node.y" />
+            <circle class="halo" :cx="section.cx" :cy="section.cy" r="44" :stroke="color(section.company)" />
             <circle :cx="section.cx" :cy="section.cy" r="44" :fill="color(section.company)" />
             <text class="company-section" :x="section.cx" :y="section.cy + 5">{{ section.company }}</text>
           </g>
         </g>
-        <path v-for="curve in curves" :key="curve.id" class="similar-link" :d="curve.d"><title>Similar: {{ curve.title }}</title></path>
-        <template v-for="sector in layout.sectors" :key="sector.key">
+        <g v-for="curve in curves" :key="curve.id" :class="{ lit: active && curve.ends.includes(active) }">
+          <path class="similar-link" pathLength="1" :d="curve.d"><title>Similar: {{ curve.title }}</title></path>
+          <path class="similar-flow" :d="curve.d" aria-hidden="true" />
+        </g>
+        <template v-for="(sector, s) in live.sectors" :key="sector.key">
           <template v-for="section in sector.sections" :key="section.company">
             <g
               v-for="node in section.nodes" :key="node.record.record_id" class="record-node" role="button" tabindex="0"
+              :class="{ lit: lit.has(key(node.record.wiki_id, node.record.record_id)) }"
+              :style="{ '--delay': `${s * 90 + 150 + node.order * 60}ms`, '--from-x': `${node.fromX}px`, '--from-y': `${node.fromY}px` }"
               :aria-label="`${node.record.title}, ${node.record.company_id}`"
               @click="emit('open', node.record)" @keydown.enter="emit('open', node.record)" @keydown.space.prevent="emit('open', node.record)"
+              @mouseenter="active = key(node.record.wiki_id, node.record.record_id)" @mouseleave="active = null"
+              @focus="active = key(node.record.wiki_id, node.record.record_id)" @blur="active = null"
             >
               <title>{{ node.record.title }}</title>
               <circle :cx="node.x" :cy="node.y" r="14" :fill="color(node.record.company_id)" />
@@ -97,6 +142,7 @@ const short = (title: string) => title.length > 26 ? `${title.slice(0, 25)}…` 
 </template>
 
 <style scoped>
+.network { --ease-out: cubic-bezier(0.23, 1, 0.32, 1); }
 .legend { display: flex; flex-wrap: wrap; gap: 20px; list-style: none; margin: 0 0 8px; padding: 0; color: var(--muted); font-size: 14px; }
 .legend li { display: flex; align-items: center; gap: 8px; }
 .key { width: 28px; border-top: 2px solid #a9b6d3; }
@@ -105,16 +151,35 @@ const short = (title: string) => title.length > 26 ? `${title.slice(0, 25)}…` 
 svg { display: block; width: 100%; min-width: 700px; }
 .sector-box { fill: #f8f9fc; stroke: var(--layer-global); stroke-width: 1.5; }
 .section-box { fill: var(--surface); stroke: var(--divider); }
-.unclassified .sector-box { stroke: #c47a00; stroke-dasharray: 6 5; }
-.member-link { stroke: #a9b6d3; stroke-width: 2; }
-.similar-link { fill: none; stroke: #d9480f; stroke-width: 4; stroke-linecap: round; opacity: 0.85; }
+.unclassified .sector-box { stroke: #c47a00; stroke-dasharray: 6 5; animation: march 1.6s linear infinite; }
+.member-link { stroke: #a9b6d3; stroke-width: 2; stroke-dasharray: 1; animation: draw 450ms var(--ease-out) var(--delay) both; }
+.halo { fill: none; stroke-width: 3; pointer-events: none; transform-box: fill-box; transform-origin: center; animation: pulse 3s var(--ease-out) infinite; }
+.similar-link { fill: none; stroke: #d9480f; stroke-width: 4; stroke-linecap: round; opacity: 0.85; stroke-dasharray: 1; animation: draw 600ms var(--ease-out) 600ms both; transition: stroke-width 160ms ease; }
+.similar-flow { fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1 17; pointer-events: none; animation: flow 900ms linear infinite, appear 300ms ease 1.2s both; }
+.lit .similar-link { stroke-width: 7; opacity: 1; }
 text { text-anchor: middle; font-size: 14px; fill: var(--ink); }
 .sector-name { text-anchor: start; font-size: 17px; font-weight: 600; }
 .company-section { fill: #fff; font-weight: 600; }
-.record-node { cursor: pointer; }
-.record-node circle { stroke: #fff; stroke-width: 3; }
-.record-node:hover circle, .record-node:focus-visible circle { stroke: var(--ink); }
+.record-node { cursor: pointer; transform-box: fill-box; transform-origin: center; animation: arrive 450ms var(--ease-out) var(--delay) both; }
+.record-node circle { stroke: #fff; stroke-width: 3; transform-box: fill-box; transform-origin: center; transition: transform 160ms var(--ease-out), stroke 160ms ease; }
+.record-node.lit circle { stroke: #d9480f; transform: scale(1.25); }
+.record-node:focus-visible circle { stroke: var(--ink); transform: scale(1.35); }
+@media (hover: hover) and (pointer: fine) {
+  .record-node:hover circle { stroke: var(--ink); transform: scale(1.35); }
+}
 .record-node:focus-visible { outline: none; }
 .record-node text { paint-order: stroke; stroke: #fff; stroke-width: 4; }
 .record-node:hover text, .record-node:focus-visible text { font-weight: 600; text-decoration: underline; }
+@keyframes arrive { from { opacity: 0; transform: translate(var(--from-x), var(--from-y)) scale(0.9); } }
+@keyframes draw { from { stroke-dashoffset: 1; opacity: 0; } }
+@keyframes flow { to { stroke-dashoffset: -18; } }
+@keyframes march { to { stroke-dashoffset: -11; } }
+@keyframes appear { from { opacity: 0; } }
+@keyframes pulse { 0% { opacity: 0.5; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(1.4); } }
+@media (prefers-reduced-motion: reduce) {
+  .record-node, .member-link, .similar-link { animation: appear 300ms ease both; }
+  .unclassified .sector-box { animation: none; }
+  .halo, .similar-flow { display: none; }
+  .record-node circle, .similar-link { transition: none; }
+}
 </style>

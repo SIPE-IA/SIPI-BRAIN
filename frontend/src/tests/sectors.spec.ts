@@ -174,3 +174,29 @@ test.each([
     app.unmount()
   }
 })
+
+test.each([
+  ['drifts the nodes and their lines', false, true],
+  ['keeps still when the system asks for reduced motion', true, false],
+])('%s', async (_name, reduce, moves) => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('matchMedia', () => ({ matches: reduce }))
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+  const app = await open('programmer', url => url === '/api/sectors' ? jsonResponse(overview()) : undefined)
+  try {
+    const where = () => [
+      app.get('.network .record-node circle').attributes('cx'),
+      app.get('.network .similar-link').attributes('d'),
+    ]
+    const before = where()
+    frames.shift()?.(1000)
+    frames.shift()?.(3000)
+    await flushPromises()
+    expect(where()[0] !== before[0]).toBe(moves)
+    expect(where()[1] !== before[1]).toBe(moves)
+  } finally {
+    app.unmount()
+    vi.unstubAllGlobals()
+  }
+})
