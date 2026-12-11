@@ -23,3 +23,6 @@ Thumbs.db
 /deploy/docker/secrets/
 /deploy/docker/.env
 /deploy/docker/respaldo/
+
+# Local install configuration (spec 016)
+/deploy/docker/config/

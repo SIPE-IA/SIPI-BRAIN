@@ -30,6 +30,7 @@ services:
     ports:
       - "9443:9443"
       - "127.0.0.1:8443:8443"
+      - "127.0.0.1:8444:8444"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -83,7 +84,7 @@ services:
       NEXUS_TRUSTED_PROXIES: 127.0.0.1
       NEXUS_AUTHORITY_FILE: /config/authority.json
       NEXUS_WHITELIST_FILE: /config/whitelist.json
-      NEXUS_ALLOWED_EMAIL_DOMAINS: example.test
+      NEXUS_ALLOWED_EMAIL_DOMAINS: ${SIPI_EMAIL_DOMAINS:?run setup.ps1}
       NEXUS_MAIL_ENABLED: "0"
       NEXUS_ORIGIN_WIKI_ID: pilot-insight
       BRAIN_BASE_URL: http://127.0.0.1:8080
@@ -91,11 +92,29 @@ services:
       NEXUS_BRAIN_CONNECTOR_TOKEN: ${NEXUS_BRAIN_CONNECTOR_TOKEN:?run setup.ps1}
     volumes:
       - nexus-data:/data
-      - ./test-data:/config:ro
-      - ./register_agent.py:/tools/register_agent.py:ro
+      - ./config:/config:ro
     depends_on:
       brain:
         condition: service_healthy
+
+  # Registers and revokes agents. Only reachable at https://localhost:8444 on this PC.
+  console:
+    image: sipi-console
+    build:
+      context: ${SIPI_NEXUS_DIR:?run setup.ps1}
+      dockerfile: apps/monolith/Dockerfile
+    restart: unless-stopped
+    network_mode: "service:proxy"
+    environment:
+      DATA_DIR: /data
+      NEXUS_AUTHORITY_FILE: /config/authority.json
+      NEXUS_PUBLIC_URL: https://${SIPI_LAN_IP}:9443
+    volumes:
+      - nexus-data:/data
+      - ./config:/config:ro
+    depends_on:
+      nexus:
+        condition: service_started
 
 volumes:
   postgres-data:

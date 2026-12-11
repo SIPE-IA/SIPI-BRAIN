@@ -2,9 +2,9 @@
 
 Usa solo datos inventados. Son menos de 10 minutos.
 
-Kevin te entrega por un canal privado: la **IP** de su PC, el archivo **`sipi-ca.crt`** y tu **credencial**. Los comandos son para PowerShell en Windows.
+Quien administra SIPI te entrega por un canal privado: la **IP** de su PC, el archivo **`sipi-ca.crt`** y tu **credencial**. Los comandos son para PowerShell en Windows.
 
-## 1. Comprobar que llegas al PC de Kevin
+## 1. Comprobar que llegas al PC servidor
 
 Conéctate a la red o VPN de la empresa y ejecuta:
 
@@ -26,11 +26,11 @@ Codex usa ese archivo para confiar en el servidor; no lo muevas ni lo borres. Nu
 
 ## 3. Configurar tu correo y tu credencial
 
-Para la prueba usa el correo inventado tal como está abajo; tu correo real se rechaza.
+Usa el correo que te indicó quien administra SIPI; si su dominio no está permitido, se rechaza.
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.nexus" | Out-Null
-Set-Content "$HOME\.nexus\user.json" '{"person_email": "vanessa@example.test"}' -Encoding ascii
+Set-Content "$HOME\.nexus\user.json" '{"person_email": "<tu correo>"}' -Encoding ascii
 [Environment]::SetEnvironmentVariable("NEXUS_TOKEN", "<tu credencial>", "User")
 ```
 
@@ -49,7 +49,7 @@ Set-Content .nexus.json '{"company_id": "company-a", "client_id": "pilot-client-
 
 En esa carpeta abre `codex` y escribe `/mcp`: debe aparecer `sipi-nexus` con sus herramientas. Luego pídele:
 
-1. «Guarda en Nexus esta nota inventada: *la prueba de Vanessa usa el color verde*.»
+1. «Guarda en Nexus esta nota inventada: *la prueba de mi equipo usa el color verde*.»
 2. «Pide a Nexus el contexto de este proyecto.»
 
 Lo esperado es `accepted` y luego `delivered` con el contexto del proyecto Alfa. Si Codex pide permiso para usar una herramienta o leer un archivo, acéptalo.
@@ -60,7 +60,7 @@ Si Codex no logra leer los archivos (error de su sandbox en Windows), pégale lo
 
 | Lo que ves | Causa probable | Qué hacer |
 |---|---|---|
-| `TcpTestSucceeded : False` | Red o firewall | Pide a Kevin que ejecute el mismo comando en su PC. Si a él le da `True` y a ti `False`, el bloqueo está en el firewall de su PC o en la red. Si el firewall ya tiene la regla del puerto 9443, es la red o la VPN. |
+| `TcpTestSucceeded : False` | Red o firewall | Pide a quien administra SIPI que ejecute el mismo comando en su PC. Si a él le da `True` y a ti `False`, el bloqueo está en el firewall de su PC o en la red. Si el firewall ya tiene la regla del puerto 9443, es la red o la VPN. |
 | Error de certificado | Variable o archivo | Repite el paso 2 y abre una terminal nueva. |
-| 401 o `denied` al conectar | Credencial mal copiada o revocada | Pide una nueva a Kevin. |
-| Antes funcionaba y ahora no | El PC de Kevin cambió de IP o está apagado | Pide la IP actual, ejecuta `codex mcp remove sipi-nexus` y repite el comando `codex mcp add`. El certificado sigue siendo el mismo. |
+| 401 o `denied` al conectar | Credencial mal copiada o revocada | Pide una nueva a quien administra SIPI. |
+| Antes funcionaba y ahora no | El PC servidor cambió de IP o está apagado | Pide la IP actual, ejecuta `codex mcp remove sipi-nexus` y repite el comando `codex mcp add`. El certificado sigue siendo el mismo. |

@@ -26,3 +26,9 @@ https://localhost:8443 {
 	respond @private 404
 	reverse_proxy 127.0.0.1:8080
 }
+
+# This PC only (published on 127.0.0.1): the console that registers and revokes agents.
+https://localhost:8444 {
+	tls internal
+	reverse_proxy 127.0.0.1:8200
+}
