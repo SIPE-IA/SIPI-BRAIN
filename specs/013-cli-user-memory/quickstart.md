@@ -11,6 +11,12 @@ npm --prefix frontend test
 
 En `sipe-sipi-nexus`: `pytest apps/agents/sipi-nexus/tests`.
 
+## Preparar antes de aportar
+
+1. En SIPI Brain: la empresa tiene un destino de aportes, el proyecto pertenece al cliente y la persona tiene permiso de escritura sobre la empresa.
+2. En SIPI Nexus: la herramienta está registrada como `cli` y el rol de la empresa le aprobó escritura.
+3. En el equipo: `~/.nexus/user.json` con el correo.
+
 ## Escenarios
 
 | # | Acción | Resultado esperado |

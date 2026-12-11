@@ -6,7 +6,7 @@ Las pruebas van antes que el código y deben fallar primero. `NEXUS:` indica el 
 
 ## Phase 1: Foundational
 
-- [ ] T001 Crear `backend/migrations/postgres/0011_cli_people.sql` con `person_email_assignments` (`id` secuencial; `email` «en minúsculas, obligatorio»; `user_id` referencia a `users`, «vacío significa que se quitó la asociación»; `assigned_by`; `assigned_at`) y `cli_usages` (`email` en minúsculas; `agent_id`; `last_seen_at`; clave `(email, agent_id)`), y dar al usuario de ejecución los mismos permisos que a las tablas de la migración `0010`
+- [ ] T001 Crear `backend/migrations/postgres/0011_cli_people.sql` con `person_email_assignments` (`id` secuencial; `email` «en minúsculas, obligatorio»; `user_id` referencia a `users`, «vacío significa que se quitó la asociación»; `assigned_by`; `assigned_at`) y `cli_usages` (`email` en minúsculas; `agent_id`; `last_seen_at`; clave `(email, agent_id)`) (los permisos del usuario de ejecución se heredan por defecto)
 
 **Checkpoint**: la migración se aplica en una base de datos de prueba.
 
@@ -14,10 +14,10 @@ Las pruebas van antes que el código y deben fallar primero. `NEXUS:` indica el 
 
 **Prueba independiente**: con filas sintéticas para dos personas con varias herramientas, el mapa muestra dos zonas y dos bloques de persona.
 
-- [ ] T002 [US1] Escribir `backend/tests/cli_people.rs` para `GET /api/cli-people`: sin sesión `401`; una persona con dos herramientas sale una sola vez; vale la fila de asignación más reciente de cada correo; `unassigned` y `users` solo para administradores (listas vacías para los demás)
-- [ ] T003 [US1] Crear `backend/src/cli_people.rs` (declarado en `backend/src/lib.rs`) y la ruta `GET /api/cli-people` en `backend/src/api.rs` con `people` (`user_id`, `username`, `tools`), `unassigned` y `users` según `contracts/cli-people.md`
-- [ ] T004 [P] [US1] Escribir `frontend/src/tests/cli-people.spec.ts`: zonas «Agentes» y «CLIs de usuarios»; ningún agente de tipo `cli` entre los agentes; un bloque por persona con sus herramientas; búsqueda por nombre; aviso «todavía no hay contexto»; «Sin persona asignada» solo si la respuesta trae correos
-- [ ] T005 [US1] Añadir los tipos de la respuesta en `frontend/src/types.ts` y la llamada en el cliente de `frontend/src/`
+- [ ] T002 [US1] Escribir `backend/tests/cli_people.rs` para `GET /api/cli-people`: sin sesión `401`; una persona con dos herramientas sale una sola vez; vale la fila de asignación más reciente de cada correo; `emails`, `unassigned` y `users` solo para administradores (listas vacías para los demás); cada herramienta trae su estado; una persona desactivada sigue apareciendo
+- [ ] T003 [US1] Crear `backend/src/cli_people.rs` (declarado en `backend/src/lib.rs`) y la ruta `GET /api/cli-people` en `backend/src/api.rs` con `people` (`user_id`, `username`, `emails`, `tools` con `status`), `unassigned` y `users` según `contracts/cli-people.md`
+- [ ] T004 [P] [US1] Escribir `frontend/src/tests/cli-people.spec.ts`: zonas «Agentes» y «CLIs de usuarios»; ningún agente de tipo `cli` entre los agentes; un bloque por persona con sus herramientas; búsqueda por nombre; aviso «todavía no hay contexto»; una herramienta revocada o ausente se indica; «Sin persona asignada» solo si la respuesta trae correos
+- [ ] T005 [US1] Añadir los tipos de la respuesta en `frontend/src/types.ts` y la llamada en `frontend/src/api.ts`
 - [ ] T006 [US1] Crear `frontend/src/components/CliPeople.vue` (bloques por persona, buscador por nombre, correos sin persona) y en `frontend/src/views/MemoryMapView.vue` separar las dos zonas, quitando los agentes `cli` de la zona de agentes; ajustar `frontend/src/tests/memory_map.spec.ts` si cambia lo que comprueba
 
 **Checkpoint**: escenario 1 del quickstart.
@@ -49,7 +49,7 @@ Las pruebas van antes que el código y deben fallar primero. `NEXUS:` indica el 
 ## Phase 5: Polish
 
 - [ ] T017 Añadir en `backend/tests/cli_people.rs` la medición con 10 personas y 4 herramientas cada una: 10 bloques (SC-001) en menos de 3 segundos
-- [ ] T018 Actualizar `specs/README.md`, `AGENTS.md` y, en `specs/010-company-server-shared-memory/tasks.md`, anotar que la identificación por credencial (T034) queda sustituida por el correo declarado
+- [ ] T018 Actualizar `specs/README.md`, `AGENTS.md` y, en `specs/010-company-server-shared-memory/tasks.md`, anotar que la identificación por credencial (FR-008 en su `spec.md` y T034 en sus tareas) queda sustituida por el correo declarado
 - [ ] T019 Ejecutar las pruebas de backend, frontend y `NEXUS`, recorrer `quickstart.md` en el entorno local y anotar resultados en `specs/013-cli-user-memory/evidence.md`
 
 ## Dependencies
