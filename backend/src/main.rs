@@ -337,6 +337,9 @@ async fn run(cli: Cli) -> Result<(), String> {
             if let Some(classifier) = sipibrain::sectors::Classifier::from_env() {
                 tokio::spawn(sipibrain::sectors::run(pool.clone(), classifier));
             }
+            if let Some(relator) = sipibrain::relations::relator_from_env() {
+                tokio::spawn(sipibrain::relations::run(pool.clone(), relator));
+            }
             let catalog = if let Some(path) = std::env::var_os("SIPIBRAIN_LOCAL_MTLS_CONFIG") {
                 if bound.ip() != std::net::Ipv4Addr::LOCALHOST {
                     return Err("Local mTLS requires an IPv4 loopback listener.".into());

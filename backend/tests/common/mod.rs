@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod fake_claude;
 pub mod postgres;
 
 use std::path::PathBuf;

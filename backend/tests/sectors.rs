@@ -1,49 +1,29 @@
 mod common;
 
-use common::TestClient;
+use common::{TestClient, fake_claude::FakeClaude};
 use serde_json::{Value, json};
 use sipibrain::{
     models::{CompanyAction, CompanyPermissionInput, Role, SubjectKind, User},
     sectors::{Classifier, Skips, Step, classify_next},
     services,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
-/// Stand-in for the Claude CLI: a script that records its arguments and prints `reply.json`.
 #[derive(Clone)]
 struct Model {
-    dir: PathBuf,
+    fake: FakeClaude,
     classifier: Arc<Classifier>,
 }
 
 impl Model {
     async fn start() -> Self {
-        let dir = std::env::temp_dir().join(format!("fake-claude-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        #[cfg(windows)]
-        let (name, script) = (
-            "claude.cmd",
-            "@echo off\r\necho %* > \"%~dp0args.txt\"\r\nfindstr \"^\" > \"%~dp0input.txt\"\r\ntype \"%~dp0reply.json\"\r\n",
-        );
-        #[cfg(not(windows))]
-        let (name, script) = (
-            "claude",
-            "#!/bin/sh\nd=$(dirname \"$0\")\necho \"$@\" > \"$d/args.txt\"\ncat > \"$d/input.txt\"\ncat \"$d/reply.json\"\n",
-        );
-        let program = dir.join(name);
-        std::fs::write(&program, script).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let classifier = Arc::new(Classifier::new(program.to_str().unwrap(), "test-model"));
-        Self { dir, classifier }
+        let fake = FakeClaude::start();
+        let classifier = Arc::new(Classifier::new(&fake.program, "test-model"));
+        Self { fake, classifier }
     }
 
     fn prints(&self, result: &str, is_error: bool) {
-        let reply = json!({"is_error": is_error, "result": result}).to_string();
-        std::fs::write(self.dir.join("reply.json"), reply).unwrap();
+        self.fake.prints(result, is_error);
     }
 
     fn answers(&self, sector: &str) {
@@ -56,7 +36,7 @@ impl Model {
     }
 
     fn received(&self) -> String {
-        String::from_utf8_lossy(&std::fs::read(self.dir.join("input.txt")).unwrap()).into_owned()
+        self.fake.received()
     }
 
     async fn classify(&self, c: &TestClient, skips: &mut Skips) -> Step {
@@ -317,7 +297,7 @@ async fn the_cli_runs_without_tools_and_may_fence_its_answer() {
     model.prints("```json\n{\"sector\": \"Salud\"}\n```", false);
     assert_eq!(model.classify(&c, &mut Skips::default()).await, Step::Classified);
     assert_eq!(current(&c, &record).await.0.as_deref(), Some("Salud"));
-    let args = std::fs::read_to_string(model.dir.join("args.txt")).unwrap();
+    let args = std::fs::read_to_string(model.fake.dir.join("args.txt")).unwrap();
     for flag in ["--tools", "--strict-mcp-config", "--setting-sources", "--no-session-persistence", "test-model"] {
         assert!(args.contains(flag), "{flag} missing in {args}");
     }
