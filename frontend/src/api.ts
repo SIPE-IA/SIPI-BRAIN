@@ -8,7 +8,7 @@ import type {
   MaintenanceInput, MemoryMapSnapshot, NexusDetectionConfigInput, NexusDetectionState,
   PrivateExperience, PrivateExperienceInput, ProposalInput, ProposalResult,
   RecordDetail, RecordInput, RecordLink, RecordQuery, RecordSummary, ResolutionInput,
-  SecretCreated, SectorOverview, SemanticSearchResponse, SessionState, Source, SourceInput,
+  SecretCreated, CliPeople, SectorOverview, SemanticSearchResponse, SessionState, Source, SourceInput,
   CreateTechEdgeInput, CreateTechEntityInput, CreateTechLinkInput, DependencyEdgeView,
   EdgeTransitionOutcome, EntityKnowledgeLinkView, HybridContextInput, HybridContextResponse,
   ImpactAnalysisResponse, TechEntityDetail, TechEntitySummary, TechEntityType,
@@ -208,6 +208,14 @@ export class ApiClient {
 
   events(wikiId: string): Promise<Items<WikiEvent>> {
     return this.request(`/wikis/${encodeURIComponent(wikiId)}/events`)
+  }
+
+  cliPeople(): Promise<CliPeople> {
+    return this.request('/cli-people')
+  }
+
+  assignCliEmail(email: string, userId: string | null): Promise<void> {
+    return this.request('/cli-emails', { email, user_id: userId }, 204, 'PUT')
   }
 
   sectors(): Promise<SectorOverview> {

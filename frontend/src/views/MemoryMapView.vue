@@ -11,6 +11,7 @@ import type {
   User,
   Wiki,
 } from '../types'
+import CliPeople from '../components/CliPeople.vue'
 import LayerContributeForm from '../components/LayerContributeForm.vue'
 import LayerGovernancePanel from '../components/LayerGovernancePanel.vue'
 import LayerInspectorPanel from '../components/LayerInspectorPanel.vue'
@@ -74,7 +75,7 @@ const defaultRules: MemoryMapSnapshot['layer_rules'] = [
   },
 ]
 
-const agents = computed<AgentMapColumn[]>(() => {
+const allAgents = computed<AgentMapColumn[]>(() => {
   if (snapshot.value) return snapshot.value.agents
   return (props.fallbackWikis ?? []).map((wiki) => ({
     wiki_id: wiki.id,
@@ -87,6 +88,10 @@ const agents = computed<AgentMapColumn[]>(() => {
     companies: [],
   }))
 })
+
+// CLIs are shown per person, apart from the agents.
+const agents = computed(() => allAgents.value.filter(a => a.connection_type !== 'cli'))
+const cliAgents = computed(() => allAgents.value.filter(a => a.connection_type === 'cli'))
 
 const rules = computed(() => snapshot.value?.layer_rules ?? defaultRules)
 
@@ -163,7 +168,7 @@ async function loadMap() {
 }
 
 function selectLlmWiki(wikiId: string) {
-  const agent = agents.value.find((a) => a.wiki_id === wikiId)
+  const agent = allAgents.value.find((a) => a.wiki_id === wikiId)
   const firstCompany = agent?.companies[0]?.company_id ?? null
   activeSelection.value = { kind: 'llmwiki', wikiId, companyId: firstCompany }
 }
@@ -185,7 +190,7 @@ function openContribute(layer: LayerKey, wikiId?: string, companyId?: string) {
   activeSelection.value = null
   contributePreset.value = {
     layer,
-    wikiId: wikiId ?? agents.value[0]?.wiki_id ?? null,
+    wikiId: wikiId ?? allAgents.value[0]?.wiki_id ?? null,
     companyId: companyId ?? null,
   }
   showContribute.value = true
@@ -262,7 +267,7 @@ onMounted(loadMap)
     <LayerContributeForm
       v-if="showContribute"
       :api="api"
-      :agents="agents"
+      :agents="allAgents"
       :rules="rules"
       :initial-layer="contributePreset.layer"
       :initial-wiki-id="contributePreset.wikiId"
@@ -270,6 +275,7 @@ onMounted(loadMap)
       @contributed="handleContributed"
     />
 
+    <h3 class="zone-heading">Agentes</h3>
     <!-- Fixed Top Box Architecture Diagram -->
     <div class="diagram-frame" aria-label="Esquema por cuadros de capas de memoria">
       <p v-if="!loading && agents.length === 0" role="status" class="empty-agents-box">
@@ -373,6 +379,23 @@ onMounted(loadMap)
       </p>
     </div>
 
+    <CliPeople v-if="snapshot" :api="api" :user="user" :registered="cliAgents" />
+
+    <!-- Each tool keeps its own wiki: folded away, but still reachable. -->
+    <details v-if="cliAgents.length" class="tool-memory">
+      <summary>Memoria propia de cada herramienta</summary>
+      <ul>
+        <li v-for="agent in cliAgents" :key="agent.wiki_id">
+          <span>
+            <strong>{{ agent.agent_name }}</strong>
+            <small>{{ connectionTypeLabel(agent.connection_type) }}<template v-if="statusBadgeLabel(agent.nexus_status)">, {{ statusBadgeLabel(agent.nexus_status) }}</template></small>
+          </span>
+          <button type="button" class="box-llmwiki" @click="selectLlmWiki(agent.wiki_id)">LLMWiki</button>
+          <button type="button" class="box-private" @click="selectPrivate(agent.wiki_id)">DepthWiki privado</button>
+        </li>
+      </ul>
+    </details>
+
     <!-- Floating window with the detail of the box that was clicked -->
     <dialog
       v-if="activeSelection"
@@ -390,7 +413,7 @@ onMounted(loadMap)
         <LayerInspectorPanel
           :api="api"
           :selection="activeSelection"
-          :agents="agents"
+          :agents="allAgents"
           :rules="rules"
           :global-summary="globalSummary"
           @select-company="selectCompany"
@@ -405,6 +428,13 @@ onMounted(loadMap)
 
 <style scoped>
 .memory-map-workspace { display: flex; flex-direction: column; gap: 1.25rem; }
+.zone-heading { margin: 0 0 -0.5rem; font-size: 1.15rem; }
+.tool-memory summary { cursor: pointer; font-size: 0.9rem; color: var(--muted); }
+.tool-memory ul { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.tool-memory li { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.4rem 0; border-top: 1px solid var(--divider); }
+.tool-memory li span { flex: 1; min-width: 12rem; }
+.tool-memory small { display: block; color: var(--muted); }
+.tool-memory button { min-height: 36px; font-size: 0.875rem; }
 .map-toolbar { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; }
 .map-toolbar h2 { margin: 0 0 0.25rem; font-size: 1.5rem; line-height: 2rem; letter-spacing: -0.015em; }
 .map-lead { margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 52ch; }
@@ -426,25 +456,25 @@ onMounted(loadMap)
 .agent-column { border-top: 1px solid var(--divider); }
 
 .box-agent,
-.box-llmwiki,
-.box-private { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 0.15rem; padding: 0.65rem 1rem; min-height: 62px; text-align: left; line-height: 1.35; }
-.box-llmwiki,
-.box-private { border: 0; border-left: 1px solid var(--divider); border-radius: 0; background: transparent; color: var(--ink); width: 100%; font-weight: 400; transition: background-color 120ms; }
-.box-llmwiki:hover:not(:disabled),
-.box-llmwiki.active,
-.box-llmwiki[aria-pressed="true"] { background: #ebf0fd; }
-.box-private:hover:not(:disabled),
-.box-private.active,
-.box-private[aria-pressed="true"] { background: #e6f4f1; }
-.box-llmwiki:focus-visible,
-.box-private:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.diagram-frame .box-llmwiki,
+.diagram-frame .box-private { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 0.15rem; padding: 0.65rem 1rem; min-height: 62px; text-align: left; line-height: 1.35; }
+.diagram-frame .box-llmwiki,
+.diagram-frame .box-private { border: 0; border-left: 1px solid var(--divider); border-radius: 0; background: transparent; color: var(--ink); width: 100%; font-weight: 400; transition: background-color 120ms; }
+.diagram-frame .box-llmwiki:hover:not(:disabled),
+.diagram-frame .box-llmwiki.active,
+.diagram-frame .box-llmwiki[aria-pressed="true"] { background: #ebf0fd; }
+.diagram-frame .box-private:hover:not(:disabled),
+.diagram-frame .box-private.active,
+.diagram-frame .box-private[aria-pressed="true"] { background: #e6f4f1; }
+.diagram-frame .box-llmwiki:focus-visible,
+.diagram-frame .box-private:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .box-title { font-size: 0.95rem; }
 .box-caption { font-size: 0.8rem; color: var(--muted); }
 /* The column header already names the layer; the cell keeps the text for screen readers. */
-.box-llmwiki .box-title,
-.box-private .box-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.box-llmwiki,
-.box-private { position: relative; }
+.diagram-frame .box-llmwiki .box-title,
+.diagram-frame .box-private .box-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.diagram-frame .box-llmwiki,
+.diagram-frame .box-private { position: relative; }
 .company-slots { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.2rem; }
 .company-slot { background: var(--layer-company); color: #fff; border-radius: 6px; padding: 0.1rem 0.55rem; font-size: 0.8rem; font-weight: 500; }
 
@@ -478,11 +508,11 @@ onMounted(loadMap)
   .agent-column,
   .layer-legend { grid-template-columns: minmax(0, 1fr); }
   .layer-legend > div:first-child { display: none; }
-  .box-llmwiki,
-  .box-private { border-left: 4px solid var(--layer-company); }
-  .box-private { border-left-color: var(--layer-private); }
-  .box-llmwiki .box-title,
-  .box-private .box-title { position: static; width: auto; height: auto; clip-path: none; }
+  .diagram-frame .box-llmwiki,
+  .diagram-frame .box-private { border-left: 4px solid var(--layer-company); }
+  .diagram-frame .box-private { border-left-color: var(--layer-private); }
+  .diagram-frame .box-llmwiki .box-title,
+  .diagram-frame .box-private .box-title { position: static; width: auto; height: auto; clip-path: none; }
   .agent-column { border-top-width: 6px; }
   .inspector-window { padding: 0 1rem 1rem; }
 }

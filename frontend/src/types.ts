@@ -587,3 +587,31 @@ export interface SectorOverview {
   links_pending: number
   links: SectorLink[]
 }
+
+export interface CliTool {
+  agent_id: string
+  name: string
+  status: NexusAgentStatus
+  last_seen_at: string
+}
+
+export interface CliPersonRecord {
+  record_id: string
+  title: string
+  tool: string
+  received_at: string
+}
+
+export interface CliPerson {
+  user_id: string
+  username: string
+  emails: string[]
+  tools: CliTool[]
+  companies: { wiki_id: string; company_id: string; records: CliPersonRecord[] }[]
+}
+
+export interface CliPeople {
+  people: CliPerson[]
+  unassigned: { email: string; tools: string[]; last_seen_at: string }[]
+  users: { id: string; username: string }[]
+}
