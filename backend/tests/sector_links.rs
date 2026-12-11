@@ -252,3 +252,19 @@ async fn a_new_revision_replaces_the_old_links() {
     assert_eq!(after["links_status"], "ready");
     assert!(pairs(&after).is_empty());
 }
+
+#[tokio::test]
+async fn a_hundred_records_open_in_under_three_seconds() {
+    let mut c = companies().await;
+    for n in 0..100 {
+        record(&mut c, "company-a", if n % 2 == 0 { STOCK } else { LOGIN }).await;
+    }
+    index(&c).await;
+    activate(&c).await;
+    let started = std::time::Instant::now();
+    let seen = overview(&c, "one").await;
+    let took = started.elapsed();
+    println!("SC-004: 100 records, {} links, {took:?}", pairs(&seen).len());
+    assert_eq!(seen["links_status"], "ready");
+    assert!(took.as_secs() < 3, "{took:?}");
+}

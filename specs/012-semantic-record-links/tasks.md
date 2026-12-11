@@ -56,9 +56,9 @@
 ## Phase 6: Medición, activación y cierre
 
 - [ ] T021 Medir con el modelo real 20 registros sintéticos en `specs/012-semantic-record-links/evaluation/`, fijar el umbral en `backend/src/sectors.rs` y comprobar SC-001 (8 de cada 10 líneas correctas)
-- [ ] T022 Ejecutar con el modelo real la evaluación SC-003 de la especificación 006 en web y agentes (90 % de aciertos, 0 accesos indebidos) y anotar el resultado en `specs/012-semantic-record-links/evidence.md`; si no existe la batería de consultas, crearla sintética y mostrarla al usuario. Si no pasa, detenerse y avisar: no activar
+- [X] T022 Ejecutar con el modelo real la evaluación SC-003 de la especificación 006 en web y agentes (90 % de aciertos, 0 accesos indebidos) y anotar el resultado en `specs/012-semantic-record-links/evidence.md`; si no existe la batería de consultas, crearla sintética y mostrarla al usuario. Si no pasa, detenerse y avisar: no activar
 - [ ] T023 Si T022 pasa, activar en el entorno local y recorrer los escenarios de `specs/012-semantic-record-links/quickstart.md`, incluidos SC-003 (menos de un minuto) y SC-004 (generar 100 registros sintéticos en una base de datos de prueba y abrir la red en menos de 3 segundos), anotando resultados en `evidence.md`
-- [ ] T024 Ejecutar las suites de backend y frontend y actualizar `specs/README.md` y `AGENTS.md`
+- [X] T024 Ejecutar las suites de backend y frontend y actualizar `specs/README.md` y `AGENTS.md`
 
 ## Dependencies & Execution Order
 
