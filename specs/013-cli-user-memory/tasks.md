@@ -31,8 +31,8 @@ Las pruebas van antes que el código y deben fallar primero. `NEXUS:` indica el 
 - [X] T009 [US2] Actualizar `backend/tests/nexus_contributions.rs`: el campo es `person_email`; sin distinguir mayúsculas; correo sin asociación o usuario inactivo `403` sin guardar el texto, pero anotado en `cli_usages`; cambiar la asociación no cambia a quién se atribuyen aportes anteriores
 - [X] T010 [US2] En `backend/src/models.rs` (`ContributionInput`) y `backend/src/services.rs` (`save_contribution`): sustituir `person` por `person_email`, anotar el uso antes de decidir y resolver la persona por la asignación vigente
 - [X] T011 [US2] Ampliar `frontend/src/tests/cli-people.spec.ts` y `frontend/src/components/CliPeople.vue`: el administrador elige la persona de cada correo pendiente y puede quitar una asociación; si falla el guardado se muestra el error sin perder la lista
-- [ ] T012 [US2] Actualizar `NEXUS: apps/agents/sipi-nexus/tests/test_contribution.py` y `tests/test_mcp.py`: `submit_contribution` exige `person_email` con dominio permitido (`rejected` si falta); se reenvía como `person_email`; ya no se exige `brain_username`; un `403` de Brain devuelve `denied` con aviso
-- [ ] T013 [US2] Implementar T012 en `NEXUS: packages/nexus-mcp/src/nexus_mcp/__init__.py`, `NEXUS: apps/agents/sipi-nexus/src/nexus/application/contribution.py` y `infrastructure/brain.py`, indicando en la descripción de la herramienta que el correo se toma de `~/.nexus/user.json`
+- [X] T012 [US2] Actualizar `NEXUS: apps/agents/sipi-nexus/tests/test_contribution.py` y `tests/test_mcp.py`: `submit_contribution` exige `person_email` con dominio permitido (`rejected` si falta); se reenvía como `person_email`; ya no se exige `brain_username`; un `403` de Brain devuelve `denied` con aviso
+- [X] T013 [US2] Implementar T012 en `NEXUS: packages/nexus-mcp/src/nexus_mcp/__init__.py`, `NEXUS: apps/agents/sipi-nexus/src/nexus/application/contribution.py` y `infrastructure/brain.py`, indicando en la descripción de la herramienta que el correo se toma de `~/.nexus/user.json`
 
 **Checkpoint**: escenarios 2, 3, 5 y 7 del quickstart.
 
@@ -49,7 +49,7 @@ Las pruebas van antes que el código y deben fallar primero. `NEXUS:` indica el 
 ## Phase 5: Polish
 
 - [X] T017 Añadir en `backend/tests/cli_people.rs` la medición con 10 personas y 4 herramientas cada una: 10 bloques (SC-001) en menos de 3 segundos
-- [ ] T018 Actualizar `specs/README.md`, `AGENTS.md` y, en `specs/010-company-server-shared-memory/tasks.md`, anotar que la identificación por credencial (FR-008 en su `spec.md` y T034 en sus tareas) queda sustituida por el correo declarado
+- [X] T018 Actualizar `specs/README.md`, `AGENTS.md` y, en `specs/010-company-server-shared-memory/tasks.md`, anotar que la identificación por credencial (FR-008 en su `spec.md` y T034 en sus tareas) queda sustituida por el correo declarado
 - [ ] T019 Ejecutar las pruebas de backend, frontend y `NEXUS`, recorrer `quickstart.md` en el entorno local y anotar resultados en `specs/013-cli-user-memory/evidence.md`
 
 ## Dependencies
