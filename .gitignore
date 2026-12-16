@@ -382,3 +382,11 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Docker deployment secrets (spec 015)
+/deploy/docker/secrets/
+/deploy/docker/.env
+/deploy/docker/respaldo/
+
+# Local install configuration (spec 016)
+/deploy/docker/config/

@@ -34,6 +34,7 @@ pub struct AppState {
     catalog: Catalog,
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
     semantic: SemanticRuntime,
+    pub nexus: crate::nexus_connection::NexusGate,
 }
 
 pub async fn application(
@@ -105,7 +106,17 @@ pub async fn application_full(
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
     semantic: SemanticRuntime,
 ) -> Result<Router, String> {
-    application_with_nexus_exchange(pool, origin, static_dir, catalog, vault, semantic, None).await
+    application_with_nexus_exchange(
+        pool,
+        origin,
+        static_dir,
+        catalog,
+        vault,
+        semantic,
+        None,
+        crate::nexus_connection::NexusGate::always_connected(),
+    )
+    .await
 }
 
 pub async fn application_with_nexus_exchange(
@@ -116,6 +127,7 @@ pub async fn application_with_nexus_exchange(
     vault: Option<Arc<dyn crate::windows_vault::SecretVault>>,
     semantic: SemanticRuntime,
     nexus_exchange: Option<crate::nexus_exchange::NexusExchangeRuntime>,
+    nexus: crate::nexus_connection::NexusGate,
 ) -> Result<Router, String> {
     if !static_dir.is_dir() || !static_dir.join("index.html").is_file() {
         return Err("Static directory must contain index.html.".into());
@@ -139,6 +151,7 @@ pub async fn application_with_nexus_exchange(
         catalog,
         vault,
         semantic,
+        nexus: nexus.clone(),
     };
     let sessions = SessionManagerLayer::new(store)
         .with_name("sipibrain.sid")
@@ -154,6 +167,8 @@ pub async fn application_with_nexus_exchange(
         .route("/wikis", get(wikis))
         .route("/memory-map", get(memory_map))
         .route("/sectors", get(sector_overview))
+        .route("/cli-people", get(cli_people))
+        .route("/cli-emails", axum::routing::put(assign_cli_email))
         .route("/wikis/{wiki_id}/records/{record_id}/sector", axum::routing::put(set_record_sector))
         .route("/admin/sectors", post(create_sector))
         .route(
@@ -162,6 +177,7 @@ pub async fn application_with_nexus_exchange(
         )
         .route("/admin/sectors/{sector_id}", axum::routing::put(rename_sector))
         .route("/admin/sectors/{sector_id}/merge", post(merge_sector))
+        .route("/nexus-connection", get(nexus_connection_view))
         .route("/nexus-detection", get(nexus_detection))
         .route(
             "/admin/nexus-detection/config",
@@ -256,12 +272,54 @@ pub async fn application_with_nexus_exchange(
     } else {
         api
     };
+    // Outermost, so it also covers the nested agent and exchange routers.
+    let api = api.layer(middleware::from_fn_with_state(nexus, require_nexus));
     Ok(Router::new()
         .route("/api", any(not_found))
         .nest("/api", api)
         .fallback_service(
             ServeDir::new(static_dir).fallback(ServeFile::new(static_dir.join("index.html"))),
         ))
+}
+
+/// Routes that must keep working while Nexus is not connected: signing in and fixing the connection.
+fn open_while_blocked(path: &str) -> bool {
+    matches!(
+        path,
+        "/session" | "/login" | "/logout" | "/nexus-connection" | "/admin/nexus-connection"
+    ) || path.starts_with("/admin/nexus-detection")
+}
+
+async fn require_nexus(
+    State(gate): State<crate::nexus_connection::NexusGate>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if gate.is_connected() || open_while_blocked(request.uri().path()) {
+        return next.run(request).await;
+    }
+    let status = gate.view(false).status;
+    let mut response = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({
+            "code": "nexus_required",
+            "message": "SIPI Nexus must be connected.",
+            "status": status,
+        })),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn nexus_connection_view(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<crate::nexus_connection::ConnectionView>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    Ok(Json(state.nexus.view(user.role == Role::Admin)))
 }
 
 async fn protect(
@@ -313,12 +371,40 @@ struct SectorMergeInput {
     into: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CliEmailInput {
+    email: String,
+    user_id: Option<String>,
+}
+
+async fn cli_people(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<crate::cli_people::CliPeople>, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    let is_admin = auth::require_admin(&user).is_ok();
+    Ok(Json(crate::cli_people::overview(&state.pool, &user.id, is_admin).await?))
+}
+
+async fn assign_cli_email(
+    State(state): State<AppState>,
+    session: Session,
+    payload: Result<Json<CliEmailInput>, JsonRejection>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let user = auth::require_user(&state.pool, &session).await?;
+    auth::require_admin(&user)?;
+    let CliEmailInput { email, user_id } = input(payload)?;
+    crate::cli_people::assign_email(&state.pool, &user.id, &email, user_id).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 async fn sector_overview(
     State(state): State<AppState>,
     session: Session,
 ) -> Result<Json<crate::sectors::Overview>, ApiError> {
     let user = auth::require_user(&state.pool, &session).await?;
-    Ok(Json(crate::sectors::overview(&state.pool, &user.id).await?))
+    Ok(Json(crate::sectors::overview(&state.pool, &user.id, &state.semantic).await?))
 }
 
 async fn set_record_sector(

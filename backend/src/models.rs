@@ -27,6 +27,7 @@ pub enum ErrorCode {
     CreationIndeterminate,
     ServiceUnavailable,
     TooManyAttempts,
+    NexusRequired,
 }
 
 #[derive(Debug)]
@@ -79,6 +80,10 @@ impl IntoResponse for ApiError {
             ErrorCode::ServiceUnavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Service temporarily unavailable.",
+            ),
+            ErrorCode::NexusRequired => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SIPI Nexus must be connected.",
             ),
             ErrorCode::TooManyAttempts => (
                 StatusCode::TOO_MANY_REQUESTS,
@@ -1062,7 +1067,8 @@ pub struct CompanyRecordQuery {
 pub struct ContributionInput {
     pub idempotency_key: String,
     pub author: String,
-    pub person: String,
+    /// Declared by the CLI; see `cli_people`.
+    pub person_email: String,
     pub company_id: String,
     pub client_id: String,
     pub project_id: String,

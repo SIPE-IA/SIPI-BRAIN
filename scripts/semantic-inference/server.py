@@ -1,8 +1,9 @@
 """Private persistent local semantic inference worker (zero network/downloads at runtime).
 
 Supports:
-1. Optional local offline weights for intfloat/multilingual-e5-small when
-   SIPIBRAIN_SEMANTIC_MODEL_DIR is configured (never downloads from network).
+1. Local offline weights for intfloat/multilingual-e5-small (ONNX) when
+   SIPIBRAIN_SEMANTIC_MODEL_DIR is set. It never downloads, and never falls back
+   to the deterministic encoder: mixing the two would corrupt the index.
 2. Deterministic multilingual local semantic encoder (384 dimensions, L2-normalized,
    bilingual ES/EN concept + stem + character n-gram projection) pinned by manifest digest.
 
@@ -122,8 +123,59 @@ def embed_deterministic(kind: str, text: str) -> list[float]:
     return [round(x / norm, 7) for x in vec]
 
 
-def handle_request(req: dict) -> dict:
+MODEL_MAX_TOKENS = 512
+MODEL_SHA256 = "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665"
+
+
+def load_onnx_encoder(folder: str):
+    """Returns an encode(kind, text) function backed by the local ONNX model."""
+    import numpy
+    import onnxruntime
+    from tokenizers import Tokenizer
+
+    model_path = os.path.join(folder, "model.onnx")
+    digest = hashlib.sha256()
+    with open(model_path, "rb") as handle:
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+    if digest.hexdigest() != MODEL_SHA256:
+        raise ValueError("model_digest_mismatch")
+
+    tokenizer = Tokenizer.from_file(os.path.join(folder, "tokenizer.json"))
+    tokenizer.enable_truncation(MODEL_MAX_TOKENS)
+    tokenizer.no_padding()
+    session = onnxruntime.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+    wanted = {item.name for item in session.get_inputs()}
+
+    def encode(kind: str, text: str) -> list[float]:
+        # e5 was trained with these prefixes; callers may or may not have added them.
+        if not text.startswith(("query:", "passage:")):
+            text = f"{kind}: {text}"
+        encoded = tokenizer.encode(text)
+        ids = numpy.array([encoded.ids], dtype=numpy.int64)
+        feeds = {"input_ids": ids, "attention_mask": numpy.ones_like(ids), "token_type_ids": numpy.zeros_like(ids)}
+        hidden = session.run(None, {k: v for k, v in feeds.items() if k in wanted})[0]
+        # One text per run, so there is no padding to mask out of the mean.
+        pooled = hidden[0].mean(axis=0)
+        return [float(x) for x in pooled / numpy.linalg.norm(pooled)]
+
+    return encode
+
+
+def build_encoder():
+    folder = os.environ.get("SIPIBRAIN_SEMANTIC_MODEL_DIR", "").strip()
+    if not folder:
+        return embed_deterministic
+    try:
+        return load_onnx_encoder(folder)
+    except Exception:
+        return None
+
+
+def handle_request(req: dict, encode) -> dict:
     op = req.get("op")
+    if encode is None:
+        return {"ok": False, "code": "model_unavailable"}
     if op == "health":
         return {"ok": True, "dimension": DIMENSION, "max_tokens": MAX_TOKENS, "segmenter_version": SEGMENTER_VERSION}
     if op != "embed":
@@ -137,7 +189,7 @@ def handle_request(req: dict) -> dict:
         for t in texts:
             if not isinstance(t, str) or not t.strip():
                 return {"ok": False, "code": "invalid_input"}
-            vectors.append(embed_deterministic(kind, t))
+            vectors.append(encode(kind, t))
     except ValueError as exc:
         return {"ok": False, "code": str(exc)}
     return {"ok": True, "dimension": DIMENSION, "vectors": vectors}
@@ -147,6 +199,7 @@ def main() -> None:
     # Never allow HuggingFace/network downloads at runtime.
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    encode = build_encoder()
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -156,7 +209,7 @@ def main() -> None:
             if not isinstance(req, dict):
                 resp = {"ok": False, "code": "invalid_input"}
             else:
-                resp = handle_request(req)
+                resp = handle_request(req, encode)
         except Exception:
             resp = {"ok": False, "code": "inference_failed"}
         sys.stdout.write(json.dumps(resp, separators=(",", ":")) + "\n")

@@ -155,7 +155,11 @@ impl DisposablePostgres {
     }
 
     pub fn migrator_dsn(&self) -> String {
-        self.dsn_for("sipibrain_test_migrator", &self.migrator_pw, "sipibrain_test")
+        self.dsn_for(
+            "sipibrain_test_migrator",
+            &self.migrator_pw,
+            "sipibrain_test",
+        )
     }
 
     pub fn runtime_dsn(&self) -> String {
@@ -240,7 +244,9 @@ impl DisposablePostgres {
         &self.id
     }
     pub fn provision_pool(&self) -> &PgPool {
-        self.provision.as_ref().expect("provision pool is connected")
+        self.provision
+            .as_ref()
+            .expect("provision pool is connected")
     }
     pub fn pool(&self) -> &PgPool {
         self.migrator.as_ref().expect("fixture is connected")

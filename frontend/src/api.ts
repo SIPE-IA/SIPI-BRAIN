@@ -5,10 +5,10 @@ import type {
   GlobalPattern, GlobalPatternCandidate, GlobalPatternCandidateInput,
   GlobalPublicationDecisionInput, GlobalPublicationDecisionResult, InsightTaskUsage, Items, KnowledgeReview,
   KnowledgeReviewInput, LayerGovernanceRule, LayerKey, LayerRuleInput, LoginInput,
-  MaintenanceInput, MemoryMapSnapshot, NexusDetectionConfigInput, NexusDetectionState,
+  MaintenanceInput, MemoryMapSnapshot, NexusConnection, NexusDetectionConfigInput, NexusDetectionState,
   PrivateExperience, PrivateExperienceInput, ProposalInput, ProposalResult,
   RecordDetail, RecordInput, RecordLink, RecordQuery, RecordSummary, ResolutionInput,
-  SecretCreated, SectorOverview, SemanticSearchResponse, SessionState, Source, SourceInput,
+  SecretCreated, CliPeople, SectorOverview, SemanticSearchResponse, SessionState, Source, SourceInput,
   CreateTechEdgeInput, CreateTechEntityInput, CreateTechLinkInput, DependencyEdgeView,
   EdgeTransitionOutcome, EntityKnowledgeLinkView, HybridContextInput, HybridContextResponse,
   ImpactAnalysisResponse, TechEntityDetail, TechEntitySummary, TechEntityType,
@@ -33,6 +33,7 @@ const errorMessages: Record<string, string> = {
   local_vault_unavailable: 'Windows vault is unavailable.',
   secret_name_unavailable: 'This name is already reserved. No value was overwritten.',
   creation_indeterminate: 'Creation could not be confirmed. Do not retry this name.',
+  nexus_required: 'SIPI Nexus must be connected before SIPI Brain can be used.',
   service_unavailable: 'Semantic search is currently unavailable. Standard search remains available.',
 }
 
@@ -210,6 +211,14 @@ export class ApiClient {
     return this.request(`/wikis/${encodeURIComponent(wikiId)}/events`)
   }
 
+  cliPeople(): Promise<CliPeople> {
+    return this.request('/cli-people')
+  }
+
+  assignCliEmail(email: string, userId: string | null): Promise<void> {
+    return this.request('/cli-emails', { email, user_id: userId }, 204, 'PUT')
+  }
+
   sectors(): Promise<SectorOverview> {
     return this.request('/sectors')
   }
@@ -259,6 +268,10 @@ export class ApiClient {
   memoryMap(includeInactive = false): Promise<MemoryMapSnapshot> {
     const suffix = includeInactive ? '?include_inactive=true' : ''
     return this.request(`/memory-map${suffix}`)
+  }
+
+  nexusConnection(): Promise<NexusConnection> {
+    return this.request('/nexus-connection')
   }
 
   nexusDetection(): Promise<NexusDetectionState> {

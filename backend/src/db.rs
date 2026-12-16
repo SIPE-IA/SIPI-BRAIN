@@ -86,7 +86,12 @@ pub async fn verify_runtime_schema(pool: &PgPool) -> Result<(), String> {
     .fetch_one(pool)
     .await
     .map_err(|_| "Failed verifying initialized PostgreSQL schema.".to_owned())?;
-    if users_reg.is_none() || sessions_reg.is_none() {
+    let nexus_reg: Option<String> =
+        sqlx::query_scalar("SELECT to_regclass('public.nexus_connection')::text")
+            .fetch_one(pool)
+            .await
+            .map_err(|_| "Failed verifying initialized PostgreSQL schema.".to_owned())?;
+    if users_reg.is_none() || sessions_reg.is_none() || nexus_reg.is_none() {
         return Err("PostgreSQL schema is not initialized; run `sipibrain init-db` first.".into());
     }
     Ok(())

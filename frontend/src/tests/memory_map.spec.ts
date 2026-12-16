@@ -216,10 +216,10 @@ test('renders all three SIPI Nexus connection types, Foundry unavailable badge, 
   const wrapper = mount(MemoryMapView, { props: { api, user: programmer } })
   await flushPromises()
 
-  expect(wrapper.findAll('.agent-column')).toHaveLength(3)
+  expect(wrapper.findAll('.agent-column')).toHaveLength(2)
   expect(wrapper.text()).toContain('Agente local (a2a)')
   expect(wrapper.text()).toContain('Puerto 8120')
-  expect(wrapper.text()).toContain('CLI de usuario (cli)')
+  expect(wrapper.get('.tool-memory').text()).toContain('CLI de usuario (cli)')
   expect(wrapper.text()).toContain('Foundry (foundry)')
   expect(wrapper.text()).toContain('Conexión no disponible')
   expect(wrapper.text()).toContain('No se pudo leer el registro de agentes de SIPI Nexus')
@@ -228,7 +228,7 @@ test('renders all three SIPI Nexus connection types, Foundry unavailable badge, 
   await wrapper.get('input[name="include-inactive"]').setValue(true)
   await flushPromises()
 
-  expect(wrapper.findAll('.agent-column')).toHaveLength(5)
+  expect(wrapper.findAll('.agent-column')).toHaveLength(3)
   expect(wrapper.text()).toContain('CLI Revocado')
   expect(wrapper.text()).toContain('Revocado — solo lectura')
   expect(wrapper.text()).toContain('Agente Ausente')

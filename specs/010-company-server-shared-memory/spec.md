@@ -133,7 +133,7 @@ Una persona ve el conocimiento agrupado automáticamente por afinidad, para ente
 
 - **FR-006**: Los agentes DEBEN acceder exclusivamente a través de SIPI Nexus; SIPI Brain NO DEBE ofrecerles acceso directo desde la red ni una conexión MCP propia. La conexión MCP de Nexus es la única.
 - **FR-007**: La primera entrega DEBE admitir dos tipos de entrada: línea de comandos de un programador y agente con dirección y puerto en la red interna. La entrada de agentes de Foundry queda para una segunda entrega y está fuera del alcance de la primera.
-- **FR-008**: Cada solicitud DEBE identificar al solicitante, y para la línea de comandos también a la persona responsable. Cada credencial de línea de comandos DEBE estar vinculada por un administrador a un único usuario de SIPI Brain; sin ese vínculo no se aceptan aportes.
+- **FR-008**: Cada solicitud DEBE identificar al solicitante, y para la línea de comandos también a la persona responsable. Cada credencial de línea de comandos DEBE estar vinculada por un administrador a un único usuario de SIPI Brain; sin ese vínculo no se aceptan aportes. **Sustituido el 2026-12-11 por la [especificación 013](../013-cli-user-memory/spec.md):** la persona se identifica por el correo que declara el CLI, asociado a un usuario por un administrador.
 - **FR-009**: Solicitar NO equivale a autorizar: sin autorización comprobable no se entrega información.
 - **FR-010**: Un administrador DEBE poder registrar, suspender y revocar cualquier agente, con efecto inmediato en solicitudes nuevas.
 - **FR-011**: Cada intercambio DEBE registrar solicitante, origen, destinatario, propósito, decisión y referencias, sin copiar contenido ajeno.

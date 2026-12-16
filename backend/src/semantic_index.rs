@@ -22,9 +22,15 @@ pub const DEFAULT_PROFILE_ID: &str = "e5-small-v1";
 pub const DEFAULT_MODEL_NAME: &str = "intfloat/multilingual-e5-small";
 pub const DEFAULT_MODEL_REVISION: &str = "local-deterministic-v1";
 pub const DEFAULT_SEGMENTER_VERSION: &str = "e5-token-v1";
+pub const MODEL_DIR_VAR: &str = "SIPIBRAIN_SEMANTIC_MODEL_DIR";
+pub const ONNX_PROFILE_ID: &str = "e5-small-onnx-v1";
+pub const ONNX_MODEL_REVISION: &str = "614241f622f53c4eeff9890bdc4f31cfecc418b3";
+/// SHA-256 of `model.onnx`; the worker refuses to load any other file.
+pub const ONNX_MODEL_DIGEST: &str =
+    "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665";
 pub const DEFAULT_MAX_TOKENS: usize = 256;
 pub const PINNED_WORKER_DIGEST: &str =
-    "0d2b1da6dbcdb9e9a708d1de05744e13301d8a1f12df11a2296b70b7e9f57c76";
+    "f53521c1760bb33bcb820311ad30f7c5cebb28b707579bd899901a51f7feb2b8";
 pub const DEFAULT_MODEL_DIGEST: &str = PINNED_WORKER_DIGEST;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +45,24 @@ pub struct SemanticProfile {
 }
 
 impl SemanticProfile {
+    /// The real local model when a model directory is set; otherwise the deterministic encoder.
+    /// Each has its own profile so their vectors are never compared with each other.
+    pub fn for_model_dir(model_dir: Option<&str>) -> Self {
+        if model_dir.is_none_or(|dir| dir.trim().is_empty()) {
+            return Self::default_candidate();
+        }
+        Self {
+            profile_id: ONNX_PROFILE_ID.to_owned(),
+            model_revision: ONNX_MODEL_REVISION.to_owned(),
+            model_digest: ONNX_MODEL_DIGEST.to_owned(),
+            ..Self::default_candidate()
+        }
+    }
+
+    pub fn configured() -> Self {
+        Self::for_model_dir(std::env::var(MODEL_DIR_VAR).ok().as_deref())
+    }
+
     pub fn default_candidate() -> Self {
         Self {
             profile_id: DEFAULT_PROFILE_ID.to_owned(),
@@ -289,8 +313,10 @@ impl SemanticEmbedder for LocalInferenceWorker {
             line.push('\n');
 
             let mut guard = self.process.lock().await;
+            // A new process loads the model before it answers, which takes far longer than a reply.
+            let wait = Duration::from_secs(if guard.is_none() { 120 } else { 10 });
             let worker = self.ensure_process(&mut guard).await?;
-            let io_res = tokio::time::timeout(Duration::from_secs(10), async {
+            let io_res = tokio::time::timeout(wait, async {
                 worker.stdin.write_all(line.as_bytes()).await?;
                 worker.stdin.flush().await?;
                 let mut reply = String::new();
@@ -739,6 +765,23 @@ pub async fn index_all_pending(
         processed += 1;
     }
     Ok(processed)
+}
+
+/// Indexes new and changed records in the background; a failure is retried on the next round.
+pub async fn run(pool: PgPool) {
+    let profile = SemanticProfile::configured();
+    let embedder = default_embedder();
+    loop {
+        let round = async {
+            ensure_profile(&pool, &profile).await?;
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            index_all_pending(&pool, embedder.as_ref(), &profile.profile_id, now).await
+        };
+        if let Err(error) = round.await {
+            eprintln!("Semantic indexing failed: {:?}", error.0);
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    }
 }
 
 /// Returns how many active eligible records are missing ready embeddings for `profile_id`.

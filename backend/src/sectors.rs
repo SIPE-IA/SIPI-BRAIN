@@ -2,12 +2,18 @@
 //! Record text leaves this server: it is sent to Anthropic.
 
 use crate::{
-    access, db,
+    semantic_index::ONNX_PROFILE_ID,
+    semantic_search::{ActivationCheck, SemanticRuntime, evaluate_activation},
+    access, db, relations,
     models::{ApiError, CompanyAction, ErrorCode, SubjectKind},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
-use std::{collections::HashMap, process::Stdio, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    process::Stdio,
+    time::Duration,
+};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 const UNCLASSIFIED: &str = "Sin clasificar";
@@ -29,7 +35,12 @@ impl Classifier {
 
     /// `None` when `SIPIBRAIN_SECTOR_MODEL` is not set: classification stays off.
     pub fn from_env() -> Option<Self> {
-        let model = std::env::var("SIPIBRAIN_SECTOR_MODEL").ok()?;
+        Self::from_env_var("SIPIBRAIN_SECTOR_MODEL")
+    }
+
+    /// The CLI with the model named by this variable, if it is set.
+    pub(crate) fn from_env_var(name: &str) -> Option<Self> {
+        let model = std::env::var(name).ok()?;
         if model.trim().is_empty() {
             return None;
         }
@@ -62,16 +73,32 @@ impl Classifier {
         )
     }
 
+    pub(crate) fn model(&self) -> &str {
+        &self.model
+    }
+
     /// The sector name the model chose for this prompt.
     async fn ask(&self, prompt: &str) -> Result<String, Step> {
+        #[derive(Deserialize)]
+        struct Answer {
+            sector: String,
+        }
+        // Sector classification retries any CLI error, whatever the record.
+        let reply = self
+            .ask_json("Eres un clasificador. Responde solo JSON.", prompt)
+            .await
+            .map_err(|step| if step == Step::Rejected { Step::Unreachable } else { step })?;
+        let answer: Answer = serde_json::from_value(reply).map_err(|_| Step::InvalidReply)?;
+        Ok(answer.sector.trim().to_owned())
+    }
+
+    /// The JSON object the model answered. `Unreachable`: the CLI did not start.
+    /// `Rejected`: it ran but gave no usable reply.
+    pub(crate) async fn ask_json(&self, system: &str, prompt: &str) -> Result<serde_json::Value, Step> {
         #[derive(Deserialize)]
         struct Reply {
             is_error: bool,
             result: String,
-        }
-        #[derive(Deserialize)]
-        struct Answer {
-            sector: String,
         }
         // Record text is untrusted: no tools, no MCP servers, no settings, nothing kept on disk.
         let mut child = self
@@ -79,7 +106,7 @@ impl Classifier {
             .args(["-p", "--output-format", "json", "--model", &self.model])
             .args(["--tools", "", "--strict-mcp-config", "--setting-sources", ""])
             .arg("--no-session-persistence")
-            .args(["--system-prompt", "Eres un clasificador. Responde solo JSON."])
+            .args(["--system-prompt", system])
             .stdin(Stdio::piped())
             .spawn()
             .map_err(|_| Step::Unreachable)?;
@@ -92,12 +119,11 @@ impl Classifier {
         };
         let output = tokio::time::timeout(Duration::from_secs(60), run)
             .await
-            .map_err(|_| Step::Unreachable)?
-            .map_err(|_| Step::Unreachable)?;
-        let reply: Reply =
-            serde_json::from_slice(&output.stdout).map_err(|_| Step::Unreachable)?;
+            .map_err(|_| Step::Rejected)?
+            .map_err(|_| Step::Rejected)?;
+        let reply: Reply = serde_json::from_slice(&output.stdout).map_err(|_| Step::Rejected)?;
         if !output.status.success() || reply.is_error {
-            return Err(Step::Unreachable);
+            return Err(Step::Rejected);
         }
         // The answer may come inside a Markdown fence.
         let text = reply.result;
@@ -105,8 +131,7 @@ impl Classifier {
             (Some(start), Some(end)) if start < end => &text[start..=end],
             _ => return Err(Step::InvalidReply),
         };
-        let answer: Answer = serde_json::from_str(json).map_err(|_| Step::InvalidReply)?;
-        Ok(answer.sector.trim().to_owned())
+        serde_json::from_str(json).map_err(|_| Step::InvalidReply)
     }
 }
 
@@ -117,12 +142,28 @@ pub enum Step {
     Classified,
     InvalidReply,
     Unreachable,
+    /// The CLI ran and returned an error.
+    Rejected,
 }
 
 /// Invalid replies per revision, so one bad record cannot block the others.
 // shortcut: kept in memory, a restart retries skipped records.
 #[derive(Default)]
 pub struct Skips(HashMap<String, u8>);
+
+impl Skips {
+    pub(crate) fn failed(&mut self, key: &str) {
+        *self.0.entry(key.to_owned()).or_default() += 1;
+    }
+
+    pub(crate) fn give_up(&mut self, key: &str) {
+        self.0.insert(key.to_owned(), MAX_INVALID_REPLIES);
+    }
+
+    pub(crate) fn gave_up(&self, key: &str) -> bool {
+        self.0.get(key).is_some_and(|tries| *tries >= MAX_INVALID_REPLIES)
+    }
+}
 
 #[derive(Clone, sqlx::FromRow)]
 struct Pending {
@@ -284,11 +325,11 @@ pub async fn run(pool: PgPool, classifier: Classifier) {
                 continue;
             }
             Ok(Step::Idle) => reported = false,
-            Ok(Step::Unreachable) if !reported => {
+            Ok(Step::Unreachable | Step::Rejected) if !reported => {
                 eprintln!("Sector classification: the Claude CLI is not answering.");
                 reported = true;
             }
-            Ok(Step::Unreachable) => {}
+            Ok(Step::Unreachable | Step::Rejected) => {}
             Err(_) => eprintln!("Sector classification: could not save; will retry."),
         }
         tokio::time::sleep(Duration::from_secs(15)).await;
@@ -475,14 +516,103 @@ pub struct Overview {
     pub sectors: Vec<Sector>,
     pub groups: Vec<Group>,
     pub pending: usize,
+    /// `ready`, `preparing` or `disabled`.
+    pub links_status: &'static str,
+    pub links_pending: i64,
+    pub links: Vec<Link>,
+    /// `ready`, `disabled` or `unavailable`.
+    pub relations_status: &'static str,
+    pub relations_pending: usize,
 }
 
-/// Company records the user can read, grouped by their current sector.
-pub async fn overview(pool: &PgPool, user_id: &str) -> Result<Overview, ApiError> {
-    let classifier = match Classifier::from_env() {
+/// Two records of one company: confirmed by the model, or only similar in meaning.
+#[derive(Serialize)]
+pub struct Link {
+    pub wiki_id: String,
+    pub a: String,
+    pub b: String,
+    pub score: f64,
+    pub confirmed: bool,
+    pub kind: Option<String>,
+    pub reason: Option<String>,
+}
+
+fn unconfirmed(wiki_id: String, a: String, b: String, score: f64) -> Link {
+    Link { wiki_id, a, b, score, confirmed: false, kind: None, reason: None }
+}
+
+/// Minimum similarity for a link. Each encoder scores on its own scale.
+fn link_threshold(profile_id: &str) -> f64 {
+    if profile_id == ONNX_PROFILE_ID { 0.88 } else { 0.60 }
+}
+
+/// `visible` must already be filtered by the reader's permissions.
+async fn links_among(
+    conn: &mut PgConnection,
+    profile_id: &str,
+    visible: &[String],
+) -> Result<Vec<Link>, ApiError> {
+    let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
+        "SELECT x.wiki_id, x.id, y.id, 1 - MIN(e.embedding <=> f.embedding) AS score
+         FROM records x
+         JOIN records y ON y.wiki_id = x.wiki_id AND y.company_id = x.company_id
+                       AND x.id COLLATE \"C\" < y.id COLLATE \"C\"
+         JOIN semantic_embeddings e ON e.record_id = x.id AND e.revision_id = x.head_revision_id AND e.profile_id = $1
+         JOIN semantic_embeddings f ON f.record_id = y.id AND f.revision_id = y.head_revision_id AND f.profile_id = $1
+         WHERE x.id = ANY($2) AND y.id = ANY($2) AND x.state = 'active' AND y.state = 'active'
+         GROUP BY x.wiki_id, x.id, y.id
+         HAVING 1 - MIN(e.embedding <=> f.embedding) >= $3
+         ORDER BY score DESC, x.id, y.id",
+    )
+    .bind(profile_id)
+    .bind(visible)
+    .bind(link_threshold(profile_id))
+    .fetch_all(conn)
+    .await?;
+    // A pair is shown only when each record is the other's closest: the first
+    // row that mentions a record is its closest pair.
+    let mut seen = HashSet::new();
+    let mut links = Vec::new();
+    for (wiki_id, a, b, score) in rows {
+        let new_a = seen.insert(a.clone());
+        let new_b = seen.insert(b.clone());
+        if new_a && new_b {
+            links.push(unconfirmed(wiki_id, a, b, score));
+        }
+    }
+    Ok(links)
+}
+
+async fn status_of(model: Option<&Classifier>) -> &'static str {
+    match model {
         Some(model) if model.reachable().await => "ready",
         Some(_) => "unavailable",
         None => "disabled",
+    }
+}
+
+/// Company records the user can read, grouped by their current sector.
+pub async fn overview(
+    pool: &PgPool,
+    user_id: &str,
+    semantic: &SemanticRuntime,
+) -> Result<Overview, ApiError> {
+    overview_with(pool, user_id, semantic, relations::relator_from_env().as_ref()).await
+}
+
+pub async fn overview_with(
+    pool: &PgPool,
+    user_id: &str,
+    semantic: &SemanticRuntime,
+    relator: Option<&Classifier>,
+) -> Result<Overview, ApiError> {
+    let activation = evaluate_activation(pool, semantic).await?;
+    let sector_model = Classifier::from_env();
+    let classifier = status_of(sector_model.as_ref()).await;
+    // Both usually run the same program: start it only once.
+    let relations_status = match (relator, &sector_model) {
+        (Some(relator), Some(sector)) if relator.program == sector.program => classifier,
+        _ => status_of(relator).await,
     };
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -529,6 +659,65 @@ pub async fn overview(pool: &PgPool, user_id: &str) -> Result<Overview, ApiError
     .into_iter()
     .map(|(id, name, is_new)| Sector { id, name, is_new })
     .collect();
+
+    // Only records that appear in a group may be linked or counted.
+    let visible: Vec<String> = rows.iter().filter(|row| row.4).map(|row| row.1.clone()).collect();
+    // Confirmed relations are stored, so they show whatever the state of the vectors.
+    let mut links: Vec<Link> = relations::confirmed_among(&mut tx, &semantic.expected_profile_id, &visible)
+        .await?
+        .into_iter()
+        .map(|c| Link {
+            wiki_id: c.wiki_id,
+            a: c.a,
+            b: c.b,
+            score: c.score,
+            confirmed: true,
+            kind: Some(c.kind),
+            reason: Some(c.reason),
+        })
+        .collect();
+    let mut relations_pending = 0;
+    let (links_status, links_pending) = match activation {
+        ActivationCheck::Enabled { profile_id } => {
+            let pairs = relations::candidates(&mut tx, &profile_id, Some(&visible)).await?;
+            let reviewed: HashSet<(&str, &str)> = pairs
+                .iter()
+                .filter(|p| p.related.is_some())
+                .map(|p| (p.a.as_str(), p.b.as_str()))
+                .collect();
+            let waiting: Vec<_> = pairs.iter().filter(|p| p.related.is_none()).collect();
+            relations_pending = relations::count_sendable(&mut tx, &waiting).await?;
+            if relations_status == "ready" {
+                links.extend(waiting.into_iter().map(|p| {
+                    unconfirmed(p.wiki_id.clone(), p.a.clone(), p.b.clone(), p.score)
+                }));
+            } else {
+                // Without the model only the stricter similarity rule of spec 012 applies.
+                let similar = links_among(&mut tx, &profile_id, &visible).await?;
+                let shown: HashSet<(String, String)> =
+                    links.iter().map(|l| (l.a.clone(), l.b.clone())).collect();
+                links.extend(similar.into_iter().filter(|l| {
+                    !reviewed.contains(&(l.a.as_str(), l.b.as_str()))
+                        && !shown.contains(&(l.a.clone(), l.b.clone()))
+                }));
+            }
+            ("ready", 0)
+        }
+        ActivationCheck::Disabled("coverage_incomplete") => {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM records r WHERE r.id = ANY($1) AND r.state = 'active'
+                   AND NOT EXISTS (SELECT 1 FROM semantic_embeddings e WHERE e.record_id = r.id
+                                   AND e.revision_id = r.head_revision_id AND e.profile_id = $2)",
+            )
+            .bind(&visible)
+            .bind(&semantic.expected_profile_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            // Saying "preparing" for a record the reader cannot see would reveal that it exists.
+            (if waiting > 0 { "preparing" } else { "disabled" }, waiting)
+        }
+        ActivationCheck::Disabled(_) => ("disabled", 0),
+    };
     tx.commit().await?;
 
     let mut pending = 0;
@@ -560,7 +749,17 @@ pub async fn overview(pool: &PgPool, user_id: &str) -> Result<Overview, ApiError
     if let Some(records) = by_sector.remove(&None) {
         groups.push(Group { sector: None, count: records.len(), records });
     }
-    Ok(Overview { classifier, sectors, groups, pending })
+    Ok(Overview {
+        classifier,
+        sectors,
+        groups,
+        pending,
+        links_status,
+        links_pending,
+        links,
+        relations_status,
+        relations_pending,
+    })
 }
 
 /// A person's choice; it is never overwritten by the model.

@@ -1,0 +1,19 @@
+{
+  "roles": [
+    {"level": "agent", "role_id": "role-agent", "email": "{{ADMIN_EMAIL}}"},
+    {"level": "private", "role_id": "role-private", "email": "{{ADMIN_EMAIL}}"},
+    {"level": "global", "role_id": "role-global", "email": "{{ADMIN_EMAIL}}"},
+    {"level": "company", "company_id": "company-a", "role_id": "role-a", "email": "{{ADMIN_EMAIL}}"}
+  ],
+  "purposes": ["estimate"],
+  "patterns": [],
+  "companies": [
+    {
+      "company_id": "company-a",
+      "clients": [
+        {"client_id": "pilot-client-alfa", "project_ids": ["pilot-project-alfa"]},
+        {"client_id": "pilot-client-beta", "project_ids": ["pilot-project-beta"]}
+      ]
+    }
+  ]
+}

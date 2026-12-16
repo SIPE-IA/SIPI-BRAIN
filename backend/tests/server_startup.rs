@@ -61,6 +61,13 @@ async fn serve_starts_listener_serves_bundle_and_keeps_unknown_api_json() {
     let root = fixture();
     let (db, pool) = IsolatedTestDb::new_migrated().await;
     db.grant_runtime_writes(&pool).await;
+    // Brain only serves its API once Nexus answers (spec 017).
+    let nexus = common::FakeNexus::start().await;
+    sqlx::query("UPDATE nexus_connection SET url = $1, status = 'unreachable' WHERE id = 1")
+        .bind(&nexus.url)
+        .execute(&pool)
+        .await
+        .unwrap();
     let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = reserved.local_addr().unwrap().to_string();
     drop(reserved);
@@ -97,6 +104,16 @@ async fn serve_starts_listener_serves_bundle_and_keeps_unknown_api_json() {
     let asset = http(&address, "/assets/app.js");
     assert!(asset.starts_with("HTTP/1.1 200"));
     assert!(asset.contains("console.log('fixture')"));
+    for _ in 0..40 {
+        let status: String = sqlx::query_scalar("SELECT status FROM nexus_connection WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        if status == "connected" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
     let unknown = http(&address, "/api/unknown");
     assert!(unknown.starts_with("HTTP/1.1 404"));
     assert!(unknown.contains("application/json"));

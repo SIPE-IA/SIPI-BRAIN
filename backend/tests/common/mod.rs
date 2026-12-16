@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod fake_claude;
 pub mod postgres;
 
 use std::path::PathBuf;
@@ -96,20 +97,35 @@ impl TestClient {
         for (table, order_by) in [
             ("agents", "id COLLATE \"C\""),
             ("wikis", "id COLLATE \"C\""),
-            ("wiki_assignments", "user_id COLLATE \"C\", wiki_id COLLATE \"C\""),
+            (
+                "wiki_assignments",
+                "user_id COLLATE \"C\", wiki_id COLLATE \"C\"",
+            ),
             ("clients", "id COLLATE \"C\""),
             ("projects", "id COLLATE \"C\""),
             ("records", "id COLLATE \"C\""),
             ("revisions", "id COLLATE \"C\""),
             ("original_sources", "id COLLATE \"C\""),
-            ("source_references", "revision_id COLLATE \"C\", source_id COLLATE \"C\""),
-            ("record_links", "source_record_id COLLATE \"C\", target_record_id COLLATE \"C\", relation COLLATE \"C\""),
-            ("record_submissions", "author_id COLLATE \"C\", submission_id COLLATE \"C\""),
+            (
+                "source_references",
+                "revision_id COLLATE \"C\", source_id COLLATE \"C\"",
+            ),
+            (
+                "record_links",
+                "source_record_id COLLATE \"C\", target_record_id COLLATE \"C\", relation COLLATE \"C\"",
+            ),
+            (
+                "record_submissions",
+                "author_id COLLATE \"C\", submission_id COLLATE \"C\"",
+            ),
             ("wiki_maintenance", "wiki_id COLLATE \"C\""),
             ("knowledge_reviews", "sequence"),
             ("edit_proposals", "id COLLATE \"C\""),
             ("edit_conflicts", "id COLLATE \"C\""),
-            ("conflict_candidates", "conflict_id COLLATE \"C\", proposal_id COLLATE \"C\""),
+            (
+                "conflict_candidates",
+                "conflict_id COLLATE \"C\", proposal_id COLLATE \"C\"",
+            ),
             ("conflict_resolutions", "id COLLATE \"C\""),
         ] {
             let rows = sqlx::query(&format!("SELECT * FROM {table} ORDER BY {order_by}"))
@@ -300,4 +316,48 @@ impl TestClient {
             .await
             .unwrap()
     }
+}
+
+/// Loopback stand-in for SIPI Nexus: answers `/health/ready` with 200 while `up` is true, 503 otherwise.
+pub struct FakeNexus {
+    pub url: String,
+    pub up: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl FakeNexus {
+    pub async fn start() -> Self {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let up = Arc::new(AtomicBool::new(true));
+        let flag = up.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let status = if flag.load(Ordering::SeqCst) { "200 OK" } else { "503 Service Unavailable" };
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket
+                    .write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes())
+                    .await;
+            }
+        });
+        Self { url, up }
+    }
+
+    pub fn set_up(&self, value: bool) {
+        self.up.store(value, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Saves a fresh `connected` status, as the running server would, for tests that spawn the stdio process.
+pub async fn mark_nexus_connected(pool: &PgPool) {
+    sqlx::query(
+        "UPDATE nexus_connection SET url = 'http://127.0.0.1:1/', status = 'connected', last_checked_at = $1 WHERE id = 1",
+    )
+    .bind(sipibrain::db::now())
+    .execute(pool)
+    .await
+    .unwrap();
 }

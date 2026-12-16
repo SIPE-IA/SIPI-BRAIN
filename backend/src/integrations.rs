@@ -926,9 +926,37 @@ pub async fn prepare_nexus_projection(
     )
     .await?;
 
-    let mut manifest_items = Vec::with_capacity(decision.allowed_fragment_ids.len());
-    let mut fragments = Vec::with_capacity(decision.allowed_fragment_ids.len());
-    for fragment_id in &decision.allowed_fragment_ids {
+    // `["*"]` means every current fragment of the project; mixed with ids it matches nothing.
+    let allowed_ids: Vec<String> = match (
+        decision.allowed_fragment_ids.as_slice(),
+        decision.project_id.as_deref(),
+    ) {
+        ([only], Some(project)) if only == "*" => {
+            sqlx::query_scalar(
+                "SELECT f.id
+                 FROM company_fragments f
+                 JOIN records r ON r.id = f.record_id
+                 WHERE f.wiki_id = $1
+                   AND f.company_id = $2
+                   AND f.project_id = $3
+                   AND f.classification = 'enterprise_llmwiki'
+                   AND r.head_revision_id = f.revision_id
+                   AND r.state = 'active'
+                 ORDER BY f.created_at DESC, f.id
+                 LIMIT 100",
+            )
+            .bind(&decision.origin_wiki_id)
+            .bind(&decision.company_id)
+            .bind(project)
+            .fetch_all(&mut *tx)
+            .await?
+        }
+        _ => decision.allowed_fragment_ids.clone(),
+    };
+
+    let mut manifest_items = Vec::with_capacity(allowed_ids.len());
+    let mut fragments = Vec::with_capacity(allowed_ids.len());
+    for fragment_id in &allowed_ids {
         // Must belong to exact wiki/company/project, be classified as enterprise_llmwiki,
         // and still match the record's current head_revision_id (stale approval is invalid).
         let row = sqlx::query(
@@ -996,7 +1024,7 @@ pub async fn prepare_nexus_projection(
     .bind(&decision.company_id)
     .bind(&decision.project_id)
     .bind(&decision.purpose)
-    .bind(serde_json::json!(&decision.allowed_fragment_ids).to_string())
+    .bind(serde_json::json!(&allowed_ids).to_string())
     .bind(&manifest_hash)
     .bind(&decision.authority_ref)
     .bind(decision.decided_at)

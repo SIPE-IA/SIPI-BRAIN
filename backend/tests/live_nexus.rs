@@ -437,6 +437,13 @@ async fn sc008_live_three_process_enterprise_exchange_brain_nexus_estimador() {
     )
     .unwrap();
 
+    // Brain serves nothing until it is told where Nexus is (spec 017).
+    sqlx::query("UPDATE nexus_connection SET url = $1, status = 'unreachable' WHERE id = 1")
+        .bind(format!("http://127.0.0.1:{nexus_port}/"))
+        .execute(&pool)
+        .await
+        .unwrap();
+
     // 4. Launch ALL THREE REAL PROCESSES on loopback (auto-killed on drop).
     let _brain_proc = KillOnDrop(
         Command::new(env!("CARGO_BIN_EXE_sipibrain"))
@@ -503,6 +510,16 @@ async fn sc008_live_three_process_enterprise_exchange_brain_nexus_estimador() {
     wait_until_ready(brain_port, "/api/session", "SIPI-brain").await;
     wait_until_ready(nexus_port, "/health/ready", "SIPI Nexus").await;
     wait_until_ready(est_port, "/api/health", "SIPI Estimador").await;
+    for _ in 0..40 {
+        let status: String = sqlx::query_scalar("SELECT status FROM nexus_connection WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        if status == "connected" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
 
     // -----------------------------------------------------------------------
     // SCENARIO 1: Only `frag-a1` approved -> ONLY `frag-a1` travels (zero a2, B, C, private, global_patterns).

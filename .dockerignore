@@ -12,3 +12,8 @@
 **/*.sqlite*
 **/*.log
 **/*.tmp
+
+# Deployment secrets never enter an image.
+deploy/docker/secrets
+deploy/docker/respaldo
+deploy/docker/config

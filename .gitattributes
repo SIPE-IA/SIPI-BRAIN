@@ -1,0 +1,4 @@
+# server.py is verified by digest; shell scripts run inside Linux containers.
+scripts/semantic-inference/* text eol=lf
+deploy/docker/*.sh text eol=lf
+deploy/docker/Caddyfile text eol=lf

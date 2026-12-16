@@ -291,6 +291,16 @@ export interface DetectedNexusAgent {
   last_detected_at: string | null
 }
 
+export type NexusConnectionStatus = 'not_configured' | 'unreachable' | 'connected'
+
+export interface NexusConnection {
+  url: string | null
+  status: NexusConnectionStatus
+  last_checked_at: string | null
+  last_error: string | null
+  blocked: boolean
+}
+
 export interface NexusDetectionState {
   configured: boolean
   nexus_root_path: string | null
@@ -571,9 +581,56 @@ export interface SectorRecord {
   source: 'auto' | 'manual'
 }
 
+export interface SectorLink {
+  wiki_id: string
+  a: string
+  b: string
+  score: number
+  confirmed: boolean
+  kind: 'same_topic' | 'depends_on' | 'contradicts' | null
+  reason: string | null
+}
+
+const linkKinds = { same_topic: 'Same topic', depends_on: 'Depends on', contradicts: 'Contradicts' }
+export const linkSummary = (link: SectorLink) =>
+  link.kind ? `${linkKinds[link.kind]}: ${link.reason}` : 'Not confirmed: the content looks similar.'
+
 export interface SectorOverview {
   classifier: 'ready' | 'disabled' | 'unavailable'
   sectors: Sector[]
   groups: { sector: Sector | null; count: number; records: SectorRecord[] }[]
   pending: number
+  links_status: 'ready' | 'preparing' | 'disabled'
+  links_pending: number
+  links: SectorLink[]
+  relations_status: 'ready' | 'disabled' | 'unavailable'
+  relations_pending: number
+}
+
+export interface CliTool {
+  agent_id: string
+  name: string
+  status: NexusAgentStatus
+  last_seen_at: string
+}
+
+export interface CliPersonRecord {
+  record_id: string
+  title: string
+  tool: string
+  received_at: string
+}
+
+export interface CliPerson {
+  user_id: string
+  username: string
+  emails: string[]
+  tools: CliTool[]
+  companies: { wiki_id: string; company_id: string; records: CliPersonRecord[] }[]
+}
+
+export interface CliPeople {
+  people: CliPerson[]
+  unassigned: { email: string; tools: string[]; last_seen_at: string }[]
+  users: { id: string; username: string }[]
 }

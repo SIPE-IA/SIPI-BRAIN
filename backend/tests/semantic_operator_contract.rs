@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sipibrain::{
     semantic_index::{
         DEFAULT_PROFILE_ID, EmbedError, EmbedFuture, EmbedKind, SemanticEmbedder, SemanticProfile,
-        claim_next_job, complete_claimed_job, ensure_profile,
+        LocalInferenceWorker, claim_next_job, complete_claimed_job, ensure_profile, index_all_pending,
     },
     semantic_ops::{SemanticRetryResult, SemanticStatusReport},
 };
@@ -205,4 +205,48 @@ async fn operator_cli_authorizes_before_access_reports_zero_content_and_retries_
     assert_eq!(list_reply.status, 200);
     let items: &Vec<Value> = list_reply.body["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
+}
+
+#[tokio::test]
+async fn operator_activates_only_with_both_channels_verified_and_full_coverage() {
+    let mut client = TestClient::knowledge().await;
+    ensure_profile(&client.pool, &SemanticProfile::default_candidate()).await.unwrap();
+    let src = client.source("Synthetic source for activation").await;
+    client.record("Synthetic body for activation", vec![src["id"].as_str().unwrap().into()]).await;
+    client.db.grant_runtime_writes(&client.pool).await;
+    let dsn = client.db.runtime_dsn.clone();
+    let enabled = || async {
+        sqlx::query_scalar::<_, bool>("SELECT enabled FROM semantic_activation_state WHERE id = 1")
+            .fetch_one(&client.pool)
+            .await
+            .unwrap()
+    };
+    let activate = ["semantic-index", "activate", "--operator", "admin", "--web-verified", "--agent-verified"];
+
+    // Not yet indexed: coverage is below 100 %.
+    assert!(!run_cli(&dsn, &activate).status.success());
+    assert!(!enabled().await);
+
+    index_all_pending(
+        &client.pool,
+        &LocalInferenceWorker::from_repo_root(),
+        DEFAULT_PROFILE_ID,
+        time::OffsetDateTime::now_utc().unix_timestamp(),
+    )
+    .await
+    .unwrap();
+
+    // One channel is not enough, and only an administrator may do it.
+    assert!(!run_cli(&dsn, &activate[..5]).status.success());
+    let mut outsider = activate;
+    outsider[3] = "nobody";
+    assert!(!run_cli(&dsn, &outsider).status.success());
+    assert!(!enabled().await);
+
+    let ok = run_cli(&dsn, &activate);
+    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    assert!(enabled().await);
+
+    assert!(run_cli(&dsn, &["semantic-index", "deactivate", "--operator", "admin"]).status.success());
+    assert!(!enabled().await);
 }

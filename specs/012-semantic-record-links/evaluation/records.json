@@ -1,0 +1,22 @@
+[
+  {"topic": "stock", "title": "La consulta de disponibilidad no reserva inventario", "body": "Al consultar existencias en el portal no se aparta ninguna unidad del almacen."},
+  {"topic": "stock", "title": "Revisar stock no bloquea unidades", "body": "El cliente puede ver cuantas unidades hay sin que queden comprometidas para su pedido."},
+  {"topic": "stock", "title": "Reserva solo al confirmar el pedido", "body": "El inventario se compromete unicamente cuando la orden de compra queda confirmada."},
+  {"topic": "auth", "title": "Contrasenas protegidas", "body": "Las claves de los usuarios se almacenan cifradas con un algoritmo de hash lento."},
+  {"topic": "auth", "title": "Caducidad de la sesion", "body": "Tras una hora sin actividad el usuario debe volver a iniciar sesion."},
+  {"topic": "auth", "title": "Bloqueo por intentos fallidos", "body": "Despues de cinco accesos erroneos la cuenta se bloquea durante quince minutos."},
+  {"topic": "billing", "title": "Facturacion electronica", "body": "Cada venta genera un comprobante electronico autorizado por la entidad tributaria."},
+  {"topic": "billing", "title": "Retencion de impuestos", "body": "Al emitir la factura se calcula el IVA y la retencion en la fuente que corresponde."},
+  {"topic": "billing", "title": "Notas de credito", "body": "Una devolucion se documenta con una nota de credito que anula parte del comprobante."},
+  {"topic": "backup", "title": "Respaldo diario", "body": "Cada noche se copia la base de datos completa a un servidor secundario."},
+  {"topic": "backup", "title": "Recuperacion ante caidas", "body": "Si el servidor principal falla, se restaura la ultima copia de seguridad en menos de una hora."},
+  {"topic": "backup", "title": "Retencion de copias", "body": "Las copias de seguridad se conservan treinta dias antes de eliminarse."},
+  {"topic": "delivery", "title": "Rutas de reparto", "body": "Los camiones salen al amanecer y las entregas se ordenan por zona geografica."},
+  {"topic": "delivery", "title": "Seguimiento del envio", "body": "El comprador ve en un mapa donde se encuentra su paquete hasta que se entrega."},
+  {"topic": "delivery", "title": "Entrega fallida", "body": "Si no hay nadie en la direccion, el transportista reprograma la visita para el dia siguiente."},
+  {"topic": "hr", "title": "Solicitud de vacaciones", "body": "El empleado pide sus dias libres con dos semanas de anticipacion y su jefe aprueba."},
+  {"topic": "hr", "title": "Permiso medico", "body": "Una ausencia por enfermedad se justifica con el certificado del doctor."},
+  {"topic": "health", "title": "Trazabilidad de lotes medicos", "body": "Cada insumo hospitalario se rastrea por numero de lote y fecha de caducidad."},
+  {"topic": "health", "title": "Cadena de frio", "body": "Las soluciones de infusion se transportan refrigeradas y se registra su temperatura."},
+  {"topic": "legal", "title": "Paises del alcance pendientes", "body": "Todavia no se ha decidido en que paises se desplegara el proyecto."}
+]
