@@ -291,6 +291,16 @@ export interface DetectedNexusAgent {
   last_detected_at: string | null
 }
 
+export type NexusConnectionStatus = 'not_configured' | 'unreachable' | 'connected'
+
+export interface NexusConnection {
+  url: string | null
+  status: NexusConnectionStatus
+  last_checked_at: string | null
+  last_error: string | null
+  blocked: boolean
+}
+
 export interface NexusDetectionState {
   configured: boolean
   nexus_root_path: string | null

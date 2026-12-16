@@ -378,6 +378,10 @@ async fn run(cli: Cli) -> Result<(), String> {
             } else {
                 None
             };
+            let nexus_gate = sipibrain::nexus_connection::NexusGate::load(&pool)
+                .await
+                .map_err(|_| "Cannot load the SIPI Nexus connection.")?;
+            tokio::spawn(nexus_gate.clone().run(pool.clone()));
             let app = api::application_with_nexus_exchange(
                 pool.clone(),
                 &origin,
@@ -386,6 +390,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                 sipibrain::windows_vault::from_environment(),
                 sipibrain::semantic_search::SemanticRuntime::default(),
                 nexus_exchange,
+                nexus_gate,
             )
             .await?;
             eprintln!("Synthetic data only. Local server: {origin}");

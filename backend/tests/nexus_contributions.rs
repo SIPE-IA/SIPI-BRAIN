@@ -46,6 +46,7 @@ async fn connected() -> TestClient {
         None,
         SemanticRuntime::default(),
         Some(NexusExchangeRuntime::from_config_file(&config_file).unwrap()),
+        sipibrain::nexus_connection::NexusGate::always_connected(),
     )
     .await
     .unwrap();

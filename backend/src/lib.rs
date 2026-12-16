@@ -12,6 +12,7 @@ pub mod insight_memory;
 pub mod integrations;
 pub mod local_memory_stdio;
 pub mod models;
+pub mod nexus_connection;
 pub mod nexus_exchange;
 pub mod nexus_registry;
 pub mod pilot;

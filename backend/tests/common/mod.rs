@@ -317,3 +317,47 @@ impl TestClient {
             .unwrap()
     }
 }
+
+/// Loopback stand-in for SIPI Nexus: answers `/health/ready` with 200 while `up` is true, 503 otherwise.
+pub struct FakeNexus {
+    pub url: String,
+    pub up: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl FakeNexus {
+    pub async fn start() -> Self {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let up = Arc::new(AtomicBool::new(true));
+        let flag = up.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let status = if flag.load(Ordering::SeqCst) { "200 OK" } else { "503 Service Unavailable" };
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket
+                    .write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes())
+                    .await;
+            }
+        });
+        Self { url, up }
+    }
+
+    pub fn set_up(&self, value: bool) {
+        self.up.store(value, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Saves a fresh `connected` status, as the running server would, for tests that spawn the stdio process.
+pub async fn mark_nexus_connected(pool: &PgPool) {
+    sqlx::query(
+        "UPDATE nexus_connection SET url = 'http://127.0.0.1:1/', status = 'connected', last_checked_at = $1 WHERE id = 1",
+    )
+    .bind(sipibrain::db::now())
+    .execute(pool)
+    .await
+    .unwrap();
+}

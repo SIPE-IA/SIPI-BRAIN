@@ -27,6 +27,7 @@ pub enum ErrorCode {
     CreationIndeterminate,
     ServiceUnavailable,
     TooManyAttempts,
+    NexusRequired,
 }
 
 #[derive(Debug)]
@@ -79,6 +80,10 @@ impl IntoResponse for ApiError {
             ErrorCode::ServiceUnavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Service temporarily unavailable.",
+            ),
+            ErrorCode::NexusRequired => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SIPI Nexus must be connected.",
             ),
             ErrorCode::TooManyAttempts => (
                 StatusCode::TOO_MANY_REQUESTS,

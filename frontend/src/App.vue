@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ApiClient, errorMessage } from './api'
-import type { LoginInput, SessionState, Wiki } from './types'
+import type { LoginInput, NexusConnection, SessionState, Wiki } from './types'
 import GlobalPatternsView from './views/GlobalPatternsView.vue'
 import LoginView from './views/LoginView.vue'
 import MemoryMapView from './views/MemoryMapView.vue'
@@ -22,7 +22,33 @@ const panel = ref<'nexus' | 'global' | 'sectors' | 'secrets' | 'create' | 'activ
 const selectedWiki = ref<Wiki | null>(null)
 const mapRefreshKey = ref(0)
 
+const connection = ref<NexusConnection | null>(null)
+const blocked = computed(() => connection.value?.blocked ?? false)
+const statusText = computed(() => connection.value?.status === 'unreachable'
+  ? 'SIPI Nexus is not reachable.'
+  : 'SIPI Nexus is not configured.')
+let timer: ReturnType<typeof setInterval> | undefined
+
+// Brain serves nothing until Nexus answers; recheck so the screen follows the server.
+async function refreshConnection() {
+  if (!state.value?.user) {
+    connection.value = null
+    return
+  }
+  const wasBlocked = blocked.value
+  try {
+    connection.value = await api.nexusConnection()
+  } catch {
+    return
+  }
+  if (wasBlocked && !blocked.value) await loadWikis().catch(cause => { error.value = errorMessage(cause) })
+}
+
 async function loadWikis() {
+  if (blocked.value) {
+    wikis.value = []
+    return
+  }
   wikis.value = state.value?.user ? (await api.wikis()).items : []
   if (selectedWiki.value && !wikis.value.some(wiki => wiki.id === selectedWiki.value?.id)) selectedWiki.value = null
 }
@@ -32,6 +58,7 @@ async function initialize() {
   error.value = ''
   try {
     state.value = await api.session()
+    await refreshConnection()
     await loadWikis()
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -45,6 +72,7 @@ async function login(input: LoginInput) {
   error.value = ''
   try {
     state.value = await api.login(input)
+    await refreshConnection()
     await loadWikis()
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -58,6 +86,7 @@ async function logout() {
   error.value = ''
   try {
     state.value = await api.logout()
+    connection.value = null
     wikis.value = []
     panel.value = null
     selectedWiki.value = null
@@ -94,7 +123,11 @@ async function handleNexusDetected() {
   }
 }
 
-onMounted(initialize)
+onMounted(() => {
+  initialize()
+  timer = setInterval(refreshConnection, 15000)
+})
+onUnmounted(() => clearInterval(timer))
 </script>
 
 <template>
@@ -116,6 +149,12 @@ onMounted(initialize)
         <p v-if="error" role="alert" class="error">{{ error }}</p>
         <button v-if="!state" @click="initialize">Retry connection</button>
         <LoginView v-else-if="!state.user" :busy="busy" @submit="login" />
+        <section v-else-if="blocked" class="nexus-required" aria-labelledby="nexus-required-title">
+          <h2 id="nexus-required-title">SIPI Nexus must be connected</h2>
+          <p role="status">{{ statusText }} SIPI Brain stays blocked until it is connected.</p>
+          <NexusDetectionView v-if="state.user.role === 'admin'" :api="api" :user="state.user" @detected="refreshConnection" />
+          <p v-else>Ask an administrator to connect SIPI Nexus.</p>
+        </section>
         <template v-else>
           <nav class="workspace-nav" aria-label="Workspace">
             <button :aria-pressed="!panel && !selectedWiki" @click="panel = null; selectedWiki = null; loadWikis().catch(cause => error = errorMessage(cause))">My wikis</button>

@@ -61,6 +61,8 @@ pub async fn serve_once(pool: PgPool, principal: String) -> Result<(), String> {
         .map_err(|_| "Cannot read local memory request.".to_owned())?;
     let result = if bytes.len() > REQUEST_LIMIT || bytes.last() != Some(&b'\n') {
         error(400, "invalid_input")
+    } else if !crate::nexus_connection::persisted_connected(&pool).await {
+        error(503, "nexus_required")
     } else if let Ok(envelope) = serde_json::from_slice(&bytes) {
         dispatch(pool, principal, envelope).await
     } else {

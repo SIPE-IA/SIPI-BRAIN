@@ -29,7 +29,8 @@ fn invoke(dsn: &str, input: Value) -> Value {
 
 #[tokio::test]
 async fn verified_identity_without_scope_grant_is_denied() {
-    let (db, _pool) = IsolatedTestDb::new_migrated().await;
+    let (db, pool) = IsolatedTestDb::new_migrated().await;
+    common::mark_nexus_connected(&pool).await;
     let result = invoke(
         &db.dsn,
         json!({
@@ -46,7 +47,8 @@ async fn verified_identity_without_scope_grant_is_denied() {
 
 #[tokio::test]
 async fn private_dispatcher_cannot_reach_human_routes() {
-    let (db, _pool) = IsolatedTestDb::new_migrated().await;
+    let (db, pool) = IsolatedTestDb::new_migrated().await;
+    common::mark_nexus_connected(&pool).await;
     let result = invoke(
         &db.dsn,
         json!({"method":"GET","path":"/api/session","body":null}),
@@ -56,7 +58,8 @@ async fn private_dispatcher_cannot_reach_human_routes() {
 
 #[tokio::test]
 async fn private_dispatcher_routes_graph_and_hybrid_context_with_scope_enforcement() {
-    let (db, _pool) = IsolatedTestDb::new_migrated().await;
+    let (db, pool) = IsolatedTestDb::new_migrated().await;
+    common::mark_nexus_connected(&pool).await;
     let impact = invoke(
         &db.dsn,
         json!({
@@ -76,4 +79,19 @@ async fn private_dispatcher_routes_graph_and_hybrid_context_with_scope_enforceme
         }),
     );
     assert_eq!(hybrid["status"], 403);
+}
+
+#[tokio::test]
+async fn private_dispatcher_refuses_everything_while_nexus_is_not_connected() {
+    let (db, _pool) = IsolatedTestDb::new_migrated().await;
+    let result = invoke(
+        &db.dsn,
+        json!({
+            "method": "GET",
+            "path": "/api/agent-memory/v1/context?client_id=client-a&project_id=project-a",
+            "body": null,
+        }),
+    );
+    assert_eq!(result["status"], 503);
+    assert_eq!(result["body"]["code"], "nexus_required");
 }
